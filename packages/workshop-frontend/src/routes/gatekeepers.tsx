@@ -28,6 +28,7 @@ import { AccountsSubscriberAdapter } from '../accountsSubscriber'
 import { openConnectWindow } from '../connectHandoff'
 import { AuthPopupCancelledError } from '../features/native-app/authPopup'
 import { nativeApp } from '../features/native-app/nativeApp'
+import { PinnedConnectionsSection } from '../features/pinned-connections/PinnedConnectionsSection'
 
 export const Route = createFileRoute('/gatekeepers')({
   component: ConnectorsPage,
@@ -816,6 +817,17 @@ function ConnectorsPage() {
             </div>
           </section>
         )}
+
+        <PinnedConnectionsSection
+          authenticatedApi={authenticatedApi}
+          accounts={accounts.map((account) => ({
+            id: account.id,
+            vendorName: account.vendorDescription.displayName,
+            logoUrl: account.vendorDescription.logo?.url,
+            displayName: account.accountDescription.displayName ?? account.accountDescription.uniqueName,
+          }))}
+          renderHeading={(count) => <SectionEyebrow label="Pinned to new chats" count={count} />}
+        />
 
         {filteredAvailable.length > 0 && (
           <section className="mb-10">

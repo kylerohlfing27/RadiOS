@@ -716,6 +716,28 @@ export type DeviceSessionHandoffStart = {
 };
 
 /**
+ * A resource of one of the user's connected accounts that the user pinned, so that every chat they
+ * start from the home page has it attached. A pin holds no authority: attaching it creates a fresh
+ * connection in the new workspace from `accountId` and `resourceUrl`, through the same checks as
+ * connecting by hand, so a disconnected account or a resource an admin has since disabled is
+ * refused then.
+ */
+export type PinnedConnection = {
+  /** Identifies the pin, for unpinning. */
+  id: string;
+  /** The connected account the resource belongs to. */
+  accountId: number;
+  /** The vendor of that account, recorded when pinned, for its logo. */
+  vendorId: string;
+  /** The resource URL the account's configurator produced, with whatever scope and level it encodes. */
+  resourceUrl: string;
+  /** What the pin is called, as the user saw the resource when pinning it. Display only. */
+  title: string;
+  /** When it was pinned. */
+  pinnedAt: Date;
+};
+
+/**
  * Top-level API exposed to the user after they have authenticated, from which they reach their
  * workspaces and the gadgets in them.
  */
@@ -1206,6 +1228,24 @@ export interface AuthenticatedApi extends RpcTarget {
 
   /** Returns whether the blueprint is pinned by the current user. */
   isBlueprintPinned(blueprintId: string): Promise<boolean>;
+
+  /**
+   * The user's pinned connections, oldest first, leaving out any whose account is no longer
+   * connected. The home page attaches each to the chats it starts.
+   */
+  listPinnedConnections(): Promise<PinnedConnection[]>;
+
+  /**
+   * Pin a resource of one of the user's connected accounts (see PinnedConnection). The account must
+   * serve `resourceUrl` and the deployment must offer it, exactly as when connecting it; pinning the
+   * same account and URL again replaces the earlier pin.
+   *
+   * @param title What to call the pin; display only.
+   */
+  pinConnection(accountId: number, resourceUrl: string, title: string): Promise<PinnedConnection>;
+
+  /** Remove a pinned connection. Connections it already attached are unaffected. */
+  unpinConnection(pinId: string): Promise<void>;
 
   /**
    * List the deployment-wide featured blueprints. This is served from a KV snapshot rather

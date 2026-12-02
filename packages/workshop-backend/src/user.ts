@@ -1,6 +1,6 @@
 import { RpcStub } from "capnweb";
 import type { ChatReadState, ChatTimelineHead, UnreadStateScope, UnreadStateSubscriber, UserUnreadState, UnreadThread, UserUnreadSummary, WorkspaceUnreadSummary } from "@gadgets/workshop-shared/api";
-import { ADMIN_ACCESS_ERROR_CODES, createAdminAccessError, type AdminUserView } from "@gadgets/workshop-shared/api";
+import { ADMIN_ACCESS_ERROR_CODES, createAdminAccessError, type AdminUserView, type PinnedConnection } from "@gadgets/workshop-shared/api";
 import { WorkspaceMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, RedactedAiModelConfig, ModelKind, modelKind, CollaboratorRole, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, BlueprintMetadata, BlueprintLibrarySummary, BlueprintSource, BlueprintUserSummary, BLUEPRINT_SCREENSHOT_R2_PREFIX, GatekeeperVendorInfo, OutputSummary, ListOutputsResult, AUTH_ERROR_CODES, createAuthError, ConnectFlowStart, validateCommitEmail, NotificationSubscriber, NotificationMute, UserNotification, type DeviceSessionHandoffStart, type WebPushSubscription } from '@gadgets/workshop-shared/api';
 import { ActionDescription, Gatekeeper, GatekeeperUser, GatekeeperUserVerifier, GatekeeperVendor, AccountDescription, VendorDescription, GatekeeperConnectCallback, ConnectHandoff, SupportedResource, ResourceConfiguratorFrame, AppUiContext, GatekeeperUiFrame, GatekeeperUserSelection, GatekeeperUserSelectionExchange, RedeemedGatekeeperUserSelection, getResourceTypeId, findResourceType } from "@gadgets/workshop-shared/gatekeeper";
 import { shouldAutoProvisionAccount, ambientGatekeeperMode } from "./provisioning-policy.js";
@@ -59,6 +59,10 @@ const NOTIFICATION_SERVICE_CALLS_PER_MINUTE = 20;
 // A user's notifications go to at most this many of their phones and as many browsers, the most
 // recently registered of each kind, as the service keeps that many of each.
 const NOTIFICATION_DEVICES_PER_KIND = 10;
+
+// Every pin is connected afresh in each chat the home page starts, so the list stays short.
+const MAX_PINNED_CONNECTIONS = 10;
+const MAX_PINNED_CONNECTION_TITLE = 200;
 
 /** Server-enforced lifetime of a Workshop session issued to a native device. */
 export const DEVICE_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60_000;
@@ -1951,6 +1955,37 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     }
 
     this.storage.pinnedBlueprints.put(pinnedBlueprints);
+  }
+
+  listPinnedConnections(): PinnedConnection[] {
+    return this.storage.pinnedConnections.get()
+        .filter(pin => this.storage.connectedAccounts.get(pin.accountId) !== undefined);
+  }
+
+  async pinConnection(accountId: number, resourceUrl: string, title: string): Promise<PinnedConnection> {
+    // Minting the class runs every check connecting does: the account is this user's, it serves
+    // the URL, and the deployment offers the resource. The class itself is not kept.
+    let {vendorId} = await this.getGatekeeperClassFor(accountId, resourceUrl);
+    let others = this.storage.pinnedConnections.get()
+        .filter(pin => pin.accountId !== accountId || pin.resourceUrl !== resourceUrl);
+    if (others.length >= MAX_PINNED_CONNECTIONS) {
+      throw new Error(`You can pin at most ${MAX_PINNED_CONNECTIONS} connections. Unpin one first.`);
+    }
+    let pin: PinnedConnection = {
+      id: crypto.randomUUID(),
+      accountId,
+      vendorId,
+      resourceUrl,
+      title: title.trim().slice(0, MAX_PINNED_CONNECTION_TITLE) || resourceUrl,
+      pinnedAt: new Date(),
+    };
+    this.storage.pinnedConnections.put([...others, pin]);
+    return pin;
+  }
+
+  async unpinConnection(pinId: string): Promise<void> {
+    this.storage.pinnedConnections.put(
+        this.storage.pinnedConnections.get().filter(pin => pin.id !== pinId));
   }
 
   async addBlueprintToLibrary(id: string): Promise<void> {

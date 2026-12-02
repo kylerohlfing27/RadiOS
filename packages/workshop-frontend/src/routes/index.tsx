@@ -14,6 +14,7 @@ import {
   CapsuleSpecifier,
   ChatAttachmentHandle,
   MessageFormatRef,
+  PinnedConnection,
   SlashCommandRequest,
 } from "@gadgets/workshop-shared/api";
 import {
@@ -26,6 +27,7 @@ import {
 import { useDocumentTitle } from "../useDocumentTitle";
 import { homePromptFromSearch } from "../homePrompt";
 import { composerDraftStorageKey } from "../features/chat/composer/draft/composerDraft";
+import { appendPinnedCapsules, createPinnedCapsules } from "../features/pinned-connections/pinnedCapsules";
 
 type HomeSearch = {
   prompt?: string;
@@ -122,6 +124,33 @@ export function HomePageContent({ prompt }: HomeSearch) {
     };
   }, []);
 
+  // The user's pinned connections, each connected afresh in the new workspace and placed at the end
+  // of the first message. A slash command takes no capsules, so it goes as typed. Pinning is a
+  // convenience: a pin that can't connect is reported, and the chat starts without it.
+  const withPinnedConnections = useCallback(
+    async (overseer: RpcStub<Overseer>, message: string | SlashCommandRequest, capsules?: CapsuleSpecifier[]) => {
+      if (typeof message !== "string") return { message, capsules };
+      let pins: PinnedConnection[] = [];
+      try {
+        pins = await authenticatedApi.listPinnedConnections();
+      } catch (err) {
+        logRpcFailure("Failed to list pinned connections:", err);
+      }
+      if (pins.length === 0) return { message, capsules };
+      const { attached, failed } = await createPinnedCapsules(overseer, pins);
+      if (failed.length > 0) {
+        toasts.add({
+          title: `Couldn't attach ${failed.map(({ title }) => title).join(", ")}`,
+          description: "Reconnect the account on the Connectors page, or unpin it there.",
+          variant: "warning",
+        });
+      }
+      const appended = appendPinnedCapsules(message, capsules ?? [], attached);
+      return { message: appended.message, capsules: appended.capsules.length > 0 ? appended.capsules : undefined };
+    },
+    [authenticatedApi, toasts],
+  );
+
   const handleSend = useCallback(
     async (
       message: string | SlashCommandRequest,
@@ -133,9 +162,10 @@ export function HomePageContent({ prompt }: HomeSearch) {
       try {
         ensureProvisionalGadget();
         const overseer = provisionalOverseerRef.current!.stub;
+        const sent = await withPinnedConnections(overseer, message, capsules);
         // Pipeline both independent calls in one batch, but settle both before releasing the stub.
         const [chat, {id}] = await Promise.all([
-          overseer.newChat(message, modelId, capsules, attachments, formats),
+          overseer.newChat(sent.message, modelId, sent.capsules, attachments, formats),
           overseer.getMetadata(),
         ]);
         provisionalOverseerRef.current?.stub[Symbol.dispose]();
@@ -160,7 +190,7 @@ export function HomePageContent({ prompt }: HomeSearch) {
         throw err;
       }
     },
-    [ensureProvisionalGadget, navigate, toasts],
+    [ensureProvisionalGadget, navigate, toasts, withPinnedConnections],
   );
 
   const getOverseer = useCallback((): RpcStub<Overseer> => {

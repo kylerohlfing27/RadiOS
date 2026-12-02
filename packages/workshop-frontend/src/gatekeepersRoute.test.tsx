@@ -51,6 +51,7 @@ const renderPage = async () => {
   })
   const api = {
     listAddableGatekeepers: async () => [],
+    listPinnedConnections: async () => [],
     listGatekeeperVendors: async () => [{ id: 'example', description: { displayName: 'Example', url: 'https://example.com', tagline: 'Example service' }, supportedResources: [] }],
     subscribeConnectedAccounts: (subscriber: Parameters<AuthenticatedApi['subscribeConnectedAccounts']>[0]) => {
       subscriber.ready()

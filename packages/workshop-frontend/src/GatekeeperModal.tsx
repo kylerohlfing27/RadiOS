@@ -1,6 +1,6 @@
 import { logRpcFailure } from './rpcErrors'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Dialog, useKumoToastManager } from '@cloudflare/kumo'
+import { Checkbox, Dialog, useKumoToastManager } from '@cloudflare/kumo'
 import {
   CaretDown,
   CaretLeft,
@@ -241,6 +241,7 @@ export default function GatekeeperModal({
   const [searchText, setSearchText] = useState('')
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [creating, setCreating] = useState(false)
+  const [pinForNewChats, setPinForNewChats] = useState(false)
   const [connectingVendor, setConnectingVendor] = useState<string | null>(null)
   const [grantingAccountId, setGrantingAccountId] = useState<number | null>(null)
   const [reconnectingAccountId, setReconnectingAccountId] = useState<number | null>(null)
@@ -396,6 +397,7 @@ export default function GatekeeperModal({
       // Reset the selection on close so reopening (e.g. for a different connection request) starts
       // clean and the pre-seed effect below can run again.
       setSelectedConnectionId(null)
+      setPinForNewChats(false)
       updateConfiguratorFrameState(null)
       setConfiguratorLoading(false)
       setConfiguratorError(null)
@@ -799,7 +801,23 @@ export default function GatekeeperModal({
       }
       const overseer = await getOverseer()
       // Typed nullable, but never null: the overseer throws instead.
-      await handOff(overseer.newGatekeeper(selectedAccountId, resourceUrl) as RpcPromise<GatekeeperClient<any>>)
+      const created = overseer.newGatekeeper(selectedAccountId, resourceUrl) as RpcPromise<GatekeeperClient<any>>
+      // Pinned under the title the connection describes itself with, once it exists: pinning
+      // re-runs connecting's checks, so a pin is only ever made of something that connected.
+      const pinning = pinForNewChats
+        ? created.describe().then(description =>
+            authenticatedApi.pinConnection(selectedAccountId, resourceUrl, description.title))
+        : undefined
+      await handOff(created)
+      if (pinning) {
+        try {
+          const pin = await pinning
+          toasts.add({ title: `${pin.title} will be attached to every new chat`, variant: 'success' })
+        } catch (err) {
+          logRpcFailure('Failed to pin connection:', err)
+          toasts.add({ title: 'Connected, but it could not be pinned to new chats', variant: 'warning' })
+        }
+      }
     } catch (err) {
       console.error('Failed to create resource gatekeeper:', err)
       toasts.add({ title: err instanceof Error && err.message ? err.message : 'Failed to create connection', variant: 'error' })
@@ -1007,7 +1025,15 @@ export default function GatekeeperModal({
 
         {selectedConnection && (
           <div ref={footerRef} className="shrink-0 flex items-center justify-between gap-3 border-t border-kumo-line px-5 py-3">
-            <div />
+            {selectedConnection.resourceUrlPattern ? (
+              <Checkbox
+                label="Attach to every new chat"
+                checked={pinForNewChats}
+                onCheckedChange={(checked) => setPinForNewChats(checked === true)}
+              />
+            ) : (
+              <div />
+            )}
             <div className="flex shrink-0 items-center gap-2">
               <WorkshopButton onClick={() => setSelectedConnectionId(null)} disabled={creating} className="!h-9">
                 Back
