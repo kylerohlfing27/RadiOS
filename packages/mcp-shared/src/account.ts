@@ -49,6 +49,9 @@ import { fetchOptions, isAllowedUrl, sdkFetch, type FetchOptions } from "./fetch
 import type { McpLog } from "./log.js";
 import { sameEndpoint } from "./scope.js";
 import { hostOf } from "./util.js";
+import {
+  parsePreregisteredClients, preregisteredClientFor, type PreregisteredClient,
+} from "./preregistered-clients.js";
 
 /**
  * How a connected endpoint proves who we are. Discovered for a user-supplied endpoint (the probe in
@@ -173,6 +176,11 @@ type PendingAuthorization = {
 export type AccountEnv = ConnectionEnv & {
   /** Public base URL of this gatekeeper Worker, used to build the OAuth redirect URI. */
   BASE_URL?: string;
+  /**
+   * Secret: OAuth clients registered ahead of time, by server host, for servers without dynamic
+   * client registration. See `preregistered-clients.ts`.
+   */
+  MCP_OAUTH_CLIENTS?: string;
 };
 
 // Longest server-supplied name kept. It appears in every approval prompt, so it is capped,
@@ -494,6 +502,9 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
       value !== undefined && (!issuer || !value.issuer || value.issuer === issuer);
     const clientKey = reconnect ? RECONNECT_CLIENT_KEY : "oauthClient";
     const discoveryKey = reconnect ? RECONNECT_DISCOVERY_KEY : "oauthDiscovery";
+    // A client registered ahead of time is offered as is, so the SDK neither registers one nor
+    // saves it: the secret stays in the environment rather than in this object's storage.
+    const preregistered = this.preregisteredClient(server.endpoint);
 
     return {
       redirectUrl: `${this.baseUrl()}/oauth`,
@@ -506,6 +517,7 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
       },
       clientInformation: context => {
         current();
+        if (preregistered) return { ...preregistered, issuer: context?.issuer };
         const client = this.ctx.storage.kv.get<StoredOAuthClientInformation>(clientKey);
         if (client && typeof client.client_id !== "string") {
           this.ctx.storage.kv.delete(clientKey);
@@ -515,6 +527,7 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
       },
       saveClientInformation: (client, context) => {
         current();
+        if (preregistered) return;
         this.ctx.storage.kv.put(clientKey, { ...client, issuer: context?.issuer });
       },
       tokens: context => {
@@ -727,7 +740,7 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
     };
     return {
       tokens: take<OAuthTokens>(RECONNECT_TOKENS_KEY),
-      client: take<StoredOAuthClientInformation>(RECONNECT_CLIENT_KEY),
+      client: take<StoredOAuthClientInformation>(RECONNECT_CLIENT_KEY) ?? this.oauthClient(RECONNECT_CLIENT_KEY),
       discovery: take<OAuthDiscoveryState>(RECONNECT_DISCOVERY_KEY),
     };
   }
@@ -739,6 +752,30 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
     if (!this.isCurrentConnection(server, generation)) return;
     const { tokens, client, discovery } = this.takeParkedReconnect();
     if (tokens && discovery && client) await this.revokeTokens(tokens, discovery, client);
+  }
+
+  /**
+   * The client registered ahead of time for `endpoint`'s host (see `preregistered-clients.ts`), if
+   * the deployment configured one. A malformed setting is logged, without its contents, and
+   * configures nothing, so every server registers dynamically.
+   */
+  private preregisteredClient(endpoint: string): PreregisteredClient | undefined {
+    const clients = parsePreregisteredClients(this.env.MCP_OAUTH_CLIENTS);
+    if (clients.invalid) {
+      this.log().warn("MCP_OAUTH_CLIENTS is not a JSON object of { clientId, clientSecret } by host; ignoring it",
+        { event: "oauth.preregistered_clients.invalid", serverHost: hostOf(endpoint) });
+    }
+    return preregisteredClientFor(clients, endpoint);
+  }
+
+  /**
+   * The client to present to the connected server's authorization server: the one registered ahead
+   * of time for its host, else the registration stored under `key`.
+   */
+  private oauthClient(key: string, endpoint?: string): StoredOAuthClientInformation | undefined {
+    const server = endpoint ?? this.ctx.storage.kv.get<ConnectedServer>("server")?.endpoint;
+    return (server ? this.preregisteredClient(server) : undefined)
+      ?? this.ctx.storage.kv.get<StoredOAuthClientInformation>(key);
   }
 
   // Best effort: a server that does not implement RFC 7009 must not block a disconnect.
@@ -775,7 +812,7 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
       tokens?.refresh_token,
       parked?.access_token,
       parked?.refresh_token,
-    ], kv.get<StoredOAuthClientInformation>(reconnect ? RECONNECT_CLIENT_KEY : "oauthClient"));
+    ], this.oauthClient(reconnect ? RECONNECT_CLIENT_KEY : "oauthClient"));
   }
 
   /**
@@ -799,7 +836,7 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
     const retired = staged.tokens ? null : {
       tokens: kv.get<OAuthTokens>("tokens"),
       discovery: kv.get<OAuthDiscoveryState>("oauthDiscovery"),
-      client: kv.get<StoredOAuthClientInformation>("oauthClient"),
+      client: this.oauthClient("oauthClient"),
     };
     if (staged.tokens) kv.put<OAuthTokens>("tokens", staged.tokens);
     else kv.delete("tokens");
@@ -954,7 +991,7 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
     }
 
     const discovery = this.ctx.storage.kv.get<OAuthDiscoveryState>("oauthDiscovery");
-    const client = this.ctx.storage.kv.get<StoredOAuthClientInformation>("oauthClient");
+    const client = this.oauthClient("oauthClient", server.endpoint);
     if (!discovery || !client) {
       await this.noteCredentialsExpired(server.endpoint, generation);
       throw new Error("This MCP connection has expired. Please reconnect the account.");
@@ -1104,7 +1141,7 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
   async revoke(): Promise<void> {
     const tokens = this.ctx.storage.kv.get<OAuthTokens>("tokens");
     const discovery = this.ctx.storage.kv.get<OAuthDiscoveryState>("oauthDiscovery");
-    const client = this.ctx.storage.kv.get<StoredOAuthClientInformation>("oauthClient");
+    const client = this.oauthClient("oauthClient");
     if (tokens && discovery && client) await this.revokeTokens(tokens, discovery, client);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();

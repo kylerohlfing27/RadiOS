@@ -74,9 +74,11 @@ See `src/types.d.ts` in `@gadgets/mcp-shared` for the base session API.
 | `BASE_URL` | Public base URL of this Worker, for OAuth redirects. |
 | `MCP_CLIENT_NAME` | Client name sent in `initialize` and dynamic client registration. |
 | `MCP_ALLOW_INSECURE` | `"true"` to disable the endpoint checks entirely: permits `http://` **and** private, loopback, link-local, and cloud-metadata hosts, on the endpoint and on every OAuth URL discovered from it. Local dev only. |
+| `MCP_OAUTH_CLIENTS` | **Secret**, optional. OAuth clients registered ahead of time for servers that offer no dynamic client registration, as JSON by server host: `{"mcp.hubspot.com":{"clientId":"…","clientSecret":"…"}}`. A listed host authorizes with that client, sent as the authorization server's metadata asks (HubSpot: in the request body); register `<BASE_URL>/oauth` as its redirect URL. Every other server keeps dynamic registration. Malformed JSON, or any entry without both fields, configures nothing and is logged without its contents. Never logged or stored. |
 
-There is nothing to configure per server: users supply endpoints, and an administrator's only lever
-is whether this connector is offered at all, in the Gatekeepers admin panel. There is no server
+Apart from `MCP_OAUTH_CLIENTS` for servers that can't register clients, there is nothing to
+configure per server: users supply endpoints, and an administrator's main lever is whether this
+connector is offered at all, in the Gatekeepers admin panel. There is no server
 catalog — a deployment that wants to offer a chosen set of servers should front them with a portal
 and use [`gatekeeper-mcp-portal`](../gatekeeper-mcp-portal/README.md).
 
@@ -107,8 +109,9 @@ For local development no credentials are needed. Set `MCP_ALLOW_INSECURE=true` i
    use. That means a server which does not implement dynamic client registration is not detected as
    such up front — the synthesized `/register` is tried and refuses, so the failure reads as a
    rejected registration rather than a missing capability. The remedy is the same either way:
-   connect a server that supports registration, or reach it through a portal an administrator has
-   configured with a preissued token.
+   connect a server that supports registration, have an administrator list the server's
+   preregistered client in `MCP_OAUTH_CLIENTS` (the SDK then skips registration for its host), or
+   reach it through a portal an administrator has configured with a preissued token.
 4. Tokens are stored in the `McpAccount` Durable Object and refreshed proactively, before the
    recorded expiry. Nothing outside this Worker can obtain one.
 

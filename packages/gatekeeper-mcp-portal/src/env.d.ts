@@ -11,6 +11,8 @@ declare namespace Cloudflare {
     MCP_PORTAL_HIDDEN_SERVER_IDS?: string;
     MCP_CLIENT_NAME?: string;
     MCP_ALLOW_INSECURE?: string;
+    /** Secret: OAuth clients registered ahead of time, by server host (see mcp-shared). */
+    MCP_OAUTH_CLIENTS?: string;
   }
 
   interface GlobalProps {
