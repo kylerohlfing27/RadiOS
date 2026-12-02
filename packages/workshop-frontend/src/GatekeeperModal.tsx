@@ -1028,6 +1028,9 @@ export default function GatekeeperModal({
             {selectedConnection.resourceUrlPattern ? (
               <Checkbox
                 label="Attach to every new chat"
+                // Centered on the label's line rather than Kumo's top-aligned offset, and checked in
+                // Radius orange with a black mark, as the dialog's primary button is.
+                className="!mt-0 self-center data-[checked]:!bg-accent-200 data-[checked]:!ring-accent-200 data-[checked]:[&>span]:!text-black"
                 checked={pinForNewChats}
                 onCheckedChange={(checked) => setPinForNewChats(checked === true)}
               />
