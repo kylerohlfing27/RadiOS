@@ -242,6 +242,12 @@ export default function GatekeeperModal({
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [creating, setCreating] = useState(false)
   const [pinForNewChats, setPinForNewChats] = useState(false)
+  // Set when the user leaves the pre-selected connection ("All connection types"), so the pre-seed
+  // below doesn't select it again straight away. It still re-selects after the dialog itself clears
+  // the selection, until the dialog closes.
+  const leftRequestRef = useRef(false)
+  // Opened for one connection (an agent's request): the footer then cancels instead of going back.
+  const openedForRequest = Boolean(initialVendorId)
   const [connectingVendor, setConnectingVendor] = useState<string | null>(null)
   const [grantingAccountId, setGrantingAccountId] = useState<number | null>(null)
   const [reconnectingAccountId, setReconnectingAccountId] = useState<number | null>(null)
@@ -321,7 +327,7 @@ export default function GatekeeperModal({
   // A saved ID, or an exact legacy pattern, identifies the type. A stale reference stays
   // unresolved; only messages without either reference may infer a type from the URL or catalog.
   useEffect(() => {
-    if (!open || !initialVendorId || selectedConnectionId !== null) return
+    if (!open || !initialVendorId || selectedConnectionId !== null || leftRequestRef.current) return
     // A platform connection type (the Agent form) has no vendor; its id stands in for one.
     const vendorConnections = allConnections.filter(c => (c.vendorId ?? c.id) === initialVendorId)
     if (vendorConnections.length === 0) return  // vendors may not be loaded yet
@@ -398,6 +404,7 @@ export default function GatekeeperModal({
       // clean and the pre-seed effect below can run again.
       setSelectedConnectionId(null)
       setPinForNewChats(false)
+      leftRequestRef.current = false
       updateConfiguratorFrameState(null)
       setConfiguratorLoading(false)
       setConfiguratorError(null)
@@ -894,7 +901,10 @@ export default function GatekeeperModal({
             <div ref={scrollContentRef}>
               <button
                 type="button"
-                onClick={() => setSelectedConnectionId(null)}
+                onClick={() => {
+                  leftRequestRef.current = true
+                  setSelectedConnectionId(null)
+                }}
                 className="mb-4 inline-flex cursor-pointer items-center gap-1.5 text-[12px] leading-4 font-medium tracking-[-0.2px] text-kumo-subtle transition-colors hover:text-kumo-default"
               >
                 <CaretLeft size={13} />
@@ -1038,8 +1048,12 @@ export default function GatekeeperModal({
               <div />
             )}
             <div className="flex shrink-0 items-center gap-2">
-              <WorkshopButton onClick={() => setSelectedConnectionId(null)} disabled={creating} className="!h-9">
-                Back
+              <WorkshopButton
+                onClick={openedForRequest ? onClose : () => setSelectedConnectionId(null)}
+                disabled={creating}
+                className="!h-9"
+              >
+                {openedForRequest ? 'Cancel' : 'Back'}
               </WorkshopButton>
               <WorkshopButton
                 tone="primary"

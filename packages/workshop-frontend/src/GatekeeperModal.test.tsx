@@ -237,6 +237,39 @@ describe('GatekeeperModal configurator readiness', () => {
   })
 })
 
+const buttonNamed = (name: string) => Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
+  .find(button => button.textContent?.trim() === name)
+
+const openForRequest = async (onClose = vi.fn<() => void>()) => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  await renderModal({ initialVendorId: 'catalog', initialResourceUrlPattern: RESOURCE.urlPattern, onClose })
+  await vi.waitFor(() => {
+    expect(document.body.querySelector('[data-testid="resource-configurator"]')).not.toBeNull()
+  })
+  return onClose
+}
+
+describe('GatekeeperModal opened for a connection request', () => {
+  it('cancels rather than going back, closing the dialog', async () => {
+    const onClose = await openForRequest()
+    expect(buttonNamed('Back')).toBeUndefined()
+    await act(async () => buttonNamed('Cancel')!.click())
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('stays on the connection types once the user leaves the requested one', async () => {
+    await openForRequest()
+    await act(async () => buttonNamed('All connection types')!.click())
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[aria-controls="connection-group-panel-vendor:catalog"]')).not.toBeNull()
+    })
+    expect(document.body.querySelector('[data-testid="resource-configurator"]')).toBeNull()
+  })
+})
+
 describe('GatekeeperModal grouped resource types', () => {
   const CATALOG = {
     urlPattern: 'https://catalog.example.com/:path+',
