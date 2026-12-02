@@ -32,7 +32,7 @@ const ACCESS_TITLES: Record<CalendarAccessLevel, string> = {
   read: "Read only", edit: "Add and change events", schedule: "Also invite and respond",
 };
 
-/** The access levels a grant allows under the deployment's ceiling, for the user's own and for colleagues' calendars. */
+/** The access levels a grant allows under the user's ceiling, for the user's own and for colleagues' calendars. */
 export function calendarAccessLevels(ceiling: CalendarAccessLevel, grantedScopes: readonly string[]): {
   own: CalendarAccessLevel[]; shared: CalendarAccessLevel[]; limitedByDeployment: boolean;
 } {
@@ -76,7 +76,7 @@ export class CalendarConfiguratorUI extends RpcTarget implements CalendarConfigu
   readonly #cache: ConnectionCache;
   readonly #colleagues = new Map<string, Cached<Colleague>>();
 
-  /** @param ceiling The deployment's Calendar ceiling, `calendarAccess(env)`. */
+  /** @param ceiling The user's Calendar ceiling, `calendarAccessFor(env, user)`. */
   constructor(connection: ConfiguratorConnection, ceiling: CalendarAccessLevel, now: () => number = Date.now) {
     super();
     this.#connection = connection;

@@ -298,12 +298,14 @@ export class SharePointGatekeeper extends DurableObject<Env, SharePointGatekeepe
   }
 
   /**
-   * Which sites the connection's grant reaches, and what the deployment, the grant and the user's
+   * Which sites the connection's grant reaches, and what the user's ceiling, the grant and the user's
    * own role on the bound item together allow: never more than any of them. So a file shared with
    * the user to view binds read-only.
    */
   async #grant(): Promise<{ access: SharePointAccess; sites: SharePointSites }> {
-    const grant = effectiveSharePoint(this.env, await this.#account().getGrantedScopes());
+    const account = this.#account();
+    const [scopes, identity] = await Promise.all([account.getGrantedScopes(), account.getIdentity()]);
+    const grant = effectiveSharePoint(this.env, scopes, identity);
     if (grant === null) {
       throw new Error("This Microsoft 365 connection no longer grants SharePoint access. Reconnect the Microsoft 365 account.");
     }

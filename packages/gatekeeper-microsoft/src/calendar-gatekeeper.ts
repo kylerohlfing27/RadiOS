@@ -216,11 +216,12 @@ export class CalendarGatekeeper extends DurableObject<Env, CalendarGatekeeperPro
     return this.ctx.exports.UserAccount.get(this.ctx.exports.UserAccount.idFromString(this.ctx.props.userObjectId));
   }
 
-  /** What the binding, the deployment and the grant together allow: never more than any of them. */
+  /** What the binding, the user's ceiling and the grant together allow: never more than any of them. */
   async #access(): Promise<CalendarAccessLevel> {
     const scope = this.ctx.props.scope;
-    const scopes = await this.#account().getGrantedScopes();
-    const access = effectiveCalendarAccess(this.env, scopes, lowerAccess(scope.access, accessCeiling(scope)));
+    const account = this.#account();
+    const [scopes, identity] = await Promise.all([account.getGrantedScopes(), account.getIdentity()]);
+    const access = effectiveCalendarAccess(this.env, scopes, lowerAccess(scope.access, accessCeiling(scope)), identity);
     if (access === null) throw new Error("This Microsoft 365 connection no longer grants calendar access. Reconnect the Microsoft 365 account.");
     if (scope.kind === "calendar" && scope.owner.kind === "shared" && !grantsSharedCalendars(scopes, access)) {
       throw new Error("This Microsoft 365 connection no longer grants access to calendars shared with you. Reconnect the Microsoft 365 account.");

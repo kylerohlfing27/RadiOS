@@ -58,7 +58,7 @@ const KIND_ORDER: OutlookFolderKind[] = ["inbox", "drafts", "sent", "deleted", "
 const PRIVATE_KINDS = new Set<string>(["drafts", "junkemail", "deleteditems", "outbox", "conversationhistory"]);
 
 
-/** The access levels a grant allows under the deployment's ceiling, for the user's own and for shared mailboxes. */
+/** The access levels a grant allows under the user's ceiling, for the user's own and for shared mailboxes. */
 export function accessLevels(ceiling: OutlookAccessLevel, grantedScopes: readonly string[]): {
   own: OutlookAccessLevel[]; shared: OutlookAccessLevel[]; limitedByDeployment: boolean;
 } {
@@ -133,7 +133,7 @@ export class OutlookConfiguratorUI extends RpcTarget implements OutlookConfigura
   readonly #shared = new Map<string, Cached<SharedMailbox>>();
   readonly #folders = new Map<string, Cached<FolderTree>>();
 
-  /** @param ceiling The deployment's Outlook ceiling, `outlookAccess(env)`. */
+  /** @param ceiling The user's Outlook ceiling, `outlookAccessFor(env, user)`. */
   constructor(connection: ConfiguratorConnection, ceiling: OutlookAccessLevel, now: () => number = Date.now) {
     super();
     this.#connection = connection;

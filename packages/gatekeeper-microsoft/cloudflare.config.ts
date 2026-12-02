@@ -9,7 +9,9 @@ import {
  * `MICROSOFT_OUTLOOK_ACCESS` (`send`, the default, `draft` or `read`) and
  * `MICROSOFT_CALENDAR_ACCESS` (`schedule`, the default, `edit` or `read`). `MICROSOFT_SHAREPOINT_SITES`
  * (`all`, the default, or `selected`) chooses whether SharePoint asks for every site the user can
- * open or only the sites a SharePoint admin grants the app.
+ * open or only the sites a SharePoint admin grants the app. `MICROSOFT_ELEVATED_USERS` lists users
+ * whose ceilings `MICROSOFT_ELEVATED_SHAREPOINT_ACCESS`, `MICROSOFT_ELEVATED_OUTLOOK_ACCESS` and
+ * `MICROSOFT_ELEVATED_CALENDAR_ACCESS` raise.
  */
 export default defineGadgetsWorker({
   name: "gatekeeper-microsoft",

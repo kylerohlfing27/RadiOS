@@ -64,7 +64,7 @@ import {
   SHAREPOINT_RESOURCE,
   VENDOR_ID,
   acceptsTenant,
-  calendarAccess,
+  calendarAccessFor,
   effectiveCalendarAccess,
   effectiveOutlookAccess,
   fixedTenant,
@@ -76,9 +76,9 @@ import {
   grantsSharedCalendars,
   grantsSharedMailboxes,
   oauthEndpoints,
-  outlookAccess,
+  outlookAccessFor,
   scopesFor,
-  sharePointAccess,
+  sharePointAccessFor,
   tenantPolicy,
   type CalendarGatekeeperProps,
   type Env,
@@ -953,8 +953,8 @@ export class GatekeeperUserImpl extends WorkerEntrypoint<Env, GatekeeperUserImpl
   async #outlookGatekeeperClass(url: string): Promise<{ class: DurableObjectClass<Gatekeeper<any>>; resource: SupportedResource }> {
     const account = this.#account();
     const [identity, scopes] = await Promise.all([account.getIdentity(), account.getGrantedScopes()]);
-    // The most a binding may do: the deployment's ceiling, narrowed by what the connection was granted.
-    const ceiling = effectiveOutlookAccess(this.env, scopes, "send");
+    // The most a binding may do: the user's ceiling, narrowed by what the connection was granted.
+    const ceiling = effectiveOutlookAccess(this.env, scopes, "send", identity);
     if (ceiling === null) throw new Error("This Microsoft 365 connection doesn't include Outlook. Reconnect it to add Outlook.");
     const me = identity.email ?? identity.username;
     if (me === undefined) throw new Error("This Microsoft 365 account has no mailbox.");
@@ -976,8 +976,8 @@ export class GatekeeperUserImpl extends WorkerEntrypoint<Env, GatekeeperUserImpl
   async #calendarGatekeeperClass(url: string): Promise<{ class: DurableObjectClass<Gatekeeper<any>>; resource: SupportedResource }> {
     const account = this.#account();
     const [identity, scopes] = await Promise.all([account.getIdentity(), account.getGrantedScopes()]);
-    // The most a binding may do: the deployment's ceiling, narrowed by what the connection was granted.
-    const ceiling = effectiveCalendarAccess(this.env, scopes, "schedule");
+    // The most a binding may do: the user's ceiling, narrowed by what the connection was granted.
+    const ceiling = effectiveCalendarAccess(this.env, scopes, "schedule", identity);
     if (ceiling === null) throw new Error("This Microsoft 365 connection doesn't include calendars. Reconnect it to add Outlook Calendar.");
     const me = identity.email ?? identity.username;
     if (me === undefined) throw new Error("This Microsoft 365 account has no mailbox, so it has no calendar.");
@@ -1006,21 +1006,24 @@ export class GatekeeperUserImpl extends WorkerEntrypoint<Env, GatekeeperUserImpl
 
   async startResourceConfigurator(resourceUrlPattern: string): Promise<ResourceConfiguratorFrame> {
     resourceUrlPattern = resourceTypeUrlPattern(await this.getSupportedResources(), resourceUrlPattern);
+    // Each ceiling is this user's (everyone's, or the elevated one). A connection whose identity
+    // can't be read gets everyone's, the lower; binding it then fails as it would anyway.
+    const user = await this.#account().getIdentity().catch(() => undefined);
     if (resourceUrlPattern === OUTLOOK_RESOURCE.urlPattern) {
-      // The deployment's limit, not the effective access: the configurator combines it with the
+      // The user's limit, not the effective access: the configurator combines it with the
       // connection's scopes itself so it can say which of the two is what limits the user.
       return {
         iframeHtml: OUTLOOK_CONFIGURATOR_HTML,
         ui: new RpcStub(new OutlookConfiguratorUI(
-          accountConnection(this.ctx.exports, this.ctx.props.userObjectId), outlookAccess(this.env))),
+          accountConnection(this.ctx.exports, this.ctx.props.userObjectId), outlookAccessFor(this.env, user))),
       };
     }
     if (resourceUrlPattern === CALENDAR_RESOURCE.urlPattern) {
-      // As for Outlook: the deployment's limit, which the configurator combines with the grant itself.
+      // As for Outlook: the user's limit, which the configurator combines with the grant itself.
       return {
         iframeHtml: CALENDAR_CONFIGURATOR_HTML,
         ui: new RpcStub(new CalendarConfiguratorUI(
-          accountConnection(this.ctx.exports, this.ctx.props.userObjectId), calendarAccess(this.env))),
+          accountConnection(this.ctx.exports, this.ctx.props.userObjectId), calendarAccessFor(this.env, user))),
       };
     }
     if (resourceUrlPattern !== SHAREPOINT_RESOURCE.urlPattern) {
@@ -1028,7 +1031,7 @@ export class GatekeeperUserImpl extends WorkerEntrypoint<Env, GatekeeperUserImpl
     }
     return {
       iframeHtml: SHAREPOINT_CONFIGURATOR_HTML,
-      ui: new RpcStub(new SharePointConfiguratorUI(this.ctx.exports, this.ctx.props.userObjectId, sharePointAccess(this.env))),
+      ui: new RpcStub(new SharePointConfiguratorUI(this.ctx.exports, this.ctx.props.userObjectId, sharePointAccessFor(this.env, user))),
     };
   }
 

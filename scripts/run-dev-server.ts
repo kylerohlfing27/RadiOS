@@ -531,9 +531,10 @@ const PASSTHROUGH_GATEKEEPER_VARS: Record<string, string[]> = {
   "gatekeeper-google": ["GOOGLE_DRIVE_ACCESS", "PDF_OCR", "PDF_OCR_CALLS"],
   // The Entra tenant (or allowlist of tenant IDs) to accept, which must be set or the gatekeeper
   // refuses to start, the most agents may do in SharePoint, Outlook and Calendar (unset: write, send
-  // and schedule), and whether SharePoint asks for every site or only those granted to the app
-  // (unset, every site).
-  "gatekeeper-microsoft": ["MICROSOFT_TENANT_ID", "MICROSOFT_ALLOWED_TENANT_IDS", "MICROSOFT_SHAREPOINT_ACCESS", "MICROSOFT_SHAREPOINT_SITES", "MICROSOFT_OUTLOOK_ACCESS", "MICROSOFT_CALENDAR_ACCESS"],
+  // and schedule), whether SharePoint asks for every site or only those granted to the app
+  // (unset, every site), and which users get higher ceilings (unset, none).
+  "gatekeeper-microsoft": ["MICROSOFT_TENANT_ID", "MICROSOFT_ALLOWED_TENANT_IDS", "MICROSOFT_SHAREPOINT_ACCESS", "MICROSOFT_SHAREPOINT_SITES", "MICROSOFT_OUTLOOK_ACCESS", "MICROSOFT_CALENDAR_ACCESS",
+    "MICROSOFT_ELEVATED_USERS", "MICROSOFT_ELEVATED_SHAREPOINT_ACCESS", "MICROSOFT_ELEVATED_OUTLOOK_ACCESS", "MICROSOFT_ELEVATED_CALENDAR_ACCESS"],
 };
 
 for (const gk of gatekeepers) {

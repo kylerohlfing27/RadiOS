@@ -48,13 +48,37 @@ agent as though already made while it waits, so the agent keeps working.
 | `MICROSOFT_SHAREPOINT_SITES` | var, optional | `all` (the default) or `selected`; unrecognized values mean `selected`. Which SharePoint permissions a connection asks for: every site the user can open, or only the sites a SharePoint admin grants the app. See [Every site or only selected sites](#every-site-or-only-selected-sites). |
 | `MICROSOFT_OUTLOOK_ACCESS` | var, optional | `send` (the default), `draft` or `read`, capping Outlook bindings the same way. Unrecognized values mean `read`. |
 | `MICROSOFT_CALENDAR_ACCESS` | var, optional | `schedule` (the default), `edit` or `read`, capping Calendar bindings the same way. Unrecognized values mean `read`. |
+| `MICROSOFT_ELEVATED_USERS` | var, optional | Users who get the elevated ceilings below instead of the three above: sign-in names (UPNs) or mail addresses, separated by commas, semicolons or spaces, in any case. Unset elevates no one. See [Different ceilings for some users](#different-ceilings-for-some-users). |
+| `MICROSOFT_ELEVATED_SHAREPOINT_ACCESS`, `MICROSOFT_ELEVATED_OUTLOOK_ACCESS`, `MICROSOFT_ELEVATED_CALENDAR_ACCESS` | var, optional | The ceilings for `MICROSOFT_ELEVATED_USERS`, in the same values as the three above. They only ever raise: unset, lower or unrecognized leaves those users at everyone's ceiling. |
+
+### Different ceilings for some users
+
+The three ceilings above apply to everyone. To let a few people do more, say everyone reads while a
+named group may also write, send and schedule, list them in `MICROSOFT_ELEVATED_USERS` and set their
+ceilings:
+
+```jsonc
+"MICROSOFT_SHAREPOINT_ACCESS": "read",
+"MICROSOFT_OUTLOOK_ACCESS": "read",
+"MICROSOFT_CALENDAR_ACCESS": "read",
+"MICROSOFT_ELEVATED_USERS": "ada@contoso.com, grace@contoso.com",
+"MICROSOFT_ELEVATED_SHAREPOINT_ACCESS": "write",
+"MICROSOFT_ELEVATED_OUTLOOK_ACCESS": "send",
+"MICROSOFT_ELEVATED_CALENDAR_ACCESS": "schedule"
+```
+
+The gatekeeper enforces this, not Microsoft. Who signs in is only known after they consent, so every
+connection asks for the highest ceiling anyone has, and the app registration needs those permissions
+with admin consent; each binding is then held to its user's ceiling, matched on the sign-in name and
+mail address `/me` reports, on every call. That holds because tokens never leave this Worker. Taking
+someone off the list lowers their existing bindings on their next call; nobody needs to reconnect.
 
 ### Local development
 
 Put `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` and `MICROSOFT_TENANT_ID` in the root
 `.dev.vars`. `pnpm dev-server` maps the first two into the worker's `CLIENT_ID` and `CLIENT_SECRET`.
 It passes the tenant ID, `MICROSOFT_ALLOWED_TENANT_IDS`, `MICROSOFT_SHAREPOINT_ACCESS`,
-`MICROSOFT_SHAREPOINT_SITES`, `MICROSOFT_OUTLOOK_ACCESS` and `MICROSOFT_CALENDAR_ACCESS` through unchanged. Register
+`MICROSOFT_SHAREPOINT_SITES`, `MICROSOFT_OUTLOOK_ACCESS`, `MICROSOFT_CALENDAR_ACCESS` and the `MICROSOFT_ELEVATED_*` settings through unchanged. Register
 `http://localhost:8787/gatekeeper/microsoft/oauth` as a Web redirect URI; Entra allows
 `http://localhost` for Web clients.
 

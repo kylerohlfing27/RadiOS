@@ -44,6 +44,18 @@ export type Env = Cloudflare.Env & PreviewOAuthEnv & {
    * calendars. Each binding chooses its own level, up to this.
    */
   MICROSOFT_CALENDAR_ACCESS?: string;
+  /**
+   * The users the elevated ceilings below apply to: sign-in names (UPNs) or mail addresses,
+   * separated by commas, semicolons or white space, matched without regard to case. Everyone else
+   * keeps the ceilings above. Unset or empty elevates no one.
+   */
+  MICROSOFT_ELEVATED_USERS?: string;
+  /** `write` or `read`: the SharePoint ceiling for `MICROSOFT_ELEVATED_USERS`. Unset means theirs is everyone's. */
+  MICROSOFT_ELEVATED_SHAREPOINT_ACCESS?: string;
+  /** `send`, `draft` or `read`: the Outlook ceiling for `MICROSOFT_ELEVATED_USERS`. Unset means theirs is everyone's. */
+  MICROSOFT_ELEVATED_OUTLOOK_ACCESS?: string;
+  /** `schedule`, `edit` or `read`: the Calendar ceiling for `MICROSOFT_ELEVATED_USERS`. Unset means theirs is everyone's. */
+  MICROSOFT_ELEVATED_CALENDAR_ACCESS?: string;
   /** Workers AI, for turning PDFs into text. Optional. */
   AI?: Ai;
 };
@@ -167,11 +179,69 @@ export function sharePointSites(env: Env): SharePointSites {
   return value === "all" ? "all" : "selected";
 }
 
-/** The SharePoint access ceiling. Unrecognized values are `read`, the safe side; unset is `write`. */
+/**
+ * Whose ceilings to apply: the connected user's sign-in name and mail address, as `/me` reported
+ * them. `undefined`, for a connection whose identity is not known, gets everyone's ceilings.
+ */
+export type CeilingUser = { username?: string; email?: string } | undefined;
+
+/** `MICROSOFT_ELEVATED_USERS` as a set of lower-cased names and addresses. */
+function elevatedUsers(env: Env): ReadonlySet<string> {
+  const names = (env.MICROSOFT_ELEVATED_USERS ?? "").split(/[\s,;]+/).map(name => name.trim().toLowerCase());
+  return new Set(names.filter(name => name !== ""));
+}
+
+/** Whether `user` gets the elevated ceilings: their sign-in name or mail address is listed. */
+export function isElevated(env: Env, user: CeilingUser): boolean {
+  if (user === undefined) return false;
+  const listed = elevatedUsers(env);
+  return [user.username, user.email].some(name => name !== undefined && listed.has(name.trim().toLowerCase()));
+}
+
+/** The higher of two levels, by their order in `levels` (lowest first). */
+function higher<T extends string>(levels: readonly T[], a: T, b: T): T {
+  return levels.indexOf(a) >= levels.indexOf(b) ? a : b;
+}
+
+/**
+ * A ceiling from a configured value: unset or empty is `unset`, a listed level is itself, and
+ * anything else is the lowest level, the safe side.
+ */
+function parseLevel<T extends string>(levels: readonly T[], value: string | undefined, unset: T): T {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === undefined || normalized === "") return unset;
+  return (levels as readonly string[]).includes(normalized) ? normalized as T : levels[0]!;
+}
+
+/**
+ * One resource's ceiling for `user`: everyone's, raised to the elevated one when `user` is listed.
+ * An elevated ceiling only ever raises, so a misspelled one leaves the user at everyone's.
+ */
+function ceilingFor<T extends string>(env: Env, levels: readonly T[], everyone: T, elevated: string | undefined, user: CeilingUser): T {
+  return isElevated(env, user) ? higher(levels, everyone, parseLevel(levels, elevated, everyone)) : everyone;
+}
+
+/**
+ * The highest ceiling any user can have, which is what a connection asks Microsoft for: who signs
+ * in is only known afterwards, and the ceilings, not the grant, then hold each user to theirs.
+ */
+function requestCeiling<T extends string>(env: Env, levels: readonly T[], everyone: T, elevated: string | undefined): T {
+  return elevatedUsers(env).size > 0 ? higher(levels, everyone, parseLevel(levels, elevated, everyone)) : everyone;
+}
+
+const SHAREPOINT_ACCESS_LEVELS = ["read", "write"] as const satisfies readonly SharePointAccess[];
+
+/**
+ * Everyone's SharePoint access ceiling. Unrecognized values are `read`, the safe side; unset is
+ * `write`. `sharePointAccessFor` gives one user's.
+ */
 export function sharePointAccess(env: Env): SharePointAccess {
-  const value = env.MICROSOFT_SHAREPOINT_ACCESS?.trim().toLowerCase();
-  if (value === undefined || value === "") return "write";
-  return value === "write" ? "write" : "read";
+  return parseLevel(SHAREPOINT_ACCESS_LEVELS, env.MICROSOFT_SHAREPOINT_ACCESS, "write");
+}
+
+/** `user`'s SharePoint access ceiling: everyone's, or the elevated one when they are listed. */
+export function sharePointAccessFor(env: Env, user: CeilingUser): SharePointAccess {
+  return ceilingFor(env, SHAREPOINT_ACCESS_LEVELS, sharePointAccess(env), env.MICROSOFT_ELEVATED_SHAREPOINT_ACCESS, user);
 }
 
 /**
@@ -220,11 +290,17 @@ export const CALENDAR_RESOURCE: SupportedResource = {
  */
 export const ALL_RESOURCES: SupportedResource[] = [SHAREPOINT_RESOURCE, CALENDAR_RESOURCE, OUTLOOK_RESOURCE];
 
-/** The Outlook access ceiling. Unrecognized values are `read`, the safe side; unset is `send`. */
+/**
+ * Everyone's Outlook access ceiling. Unrecognized values are `read`, the safe side; unset is `send`.
+ * `outlookAccessFor` gives one user's.
+ */
 export function outlookAccess(env: Env): OutlookAccessLevel {
-  const value = env.MICROSOFT_OUTLOOK_ACCESS?.trim().toLowerCase();
-  if (value === undefined || value === "") return "send";
-  return (ACCESS_LEVELS as readonly string[]).includes(value) ? value as OutlookAccessLevel : "read";
+  return parseLevel(ACCESS_LEVELS, env.MICROSOFT_OUTLOOK_ACCESS, "send");
+}
+
+/** `user`'s Outlook access ceiling: everyone's, or the elevated one when they are listed. */
+export function outlookAccessFor(env: Env, user: CeilingUser): OutlookAccessLevel {
+  return ceilingFor(env, ACCESS_LEVELS, outlookAccess(env), env.MICROSOFT_ELEVATED_OUTLOOK_ACCESS, user);
 }
 
 /**
@@ -238,11 +314,17 @@ const OUTLOOK_SCOPES: Record<OutlookAccessLevel, readonly string[]> = {
   send: ["Mail.ReadWrite", "Mail.ReadWrite.Shared", "MailboxSettings.ReadWrite", "People.Read", "Mail.Send", "Mail.Send.Shared", "User.ReadBasic.All"],
 };
 
-/** The Calendar access ceiling. Unrecognized values are `read`, the safe side; unset is `schedule`. */
+/**
+ * Everyone's Calendar access ceiling. Unrecognized values are `read`, the safe side; unset is
+ * `schedule`. `calendarAccessFor` gives one user's.
+ */
 export function calendarAccess(env: Env): CalendarAccessLevel {
-  const value = env.MICROSOFT_CALENDAR_ACCESS?.trim().toLowerCase();
-  if (value === undefined || value === "") return "schedule";
-  return (CALENDAR_ACCESS_LEVELS as readonly string[]).includes(value) ? value as CalendarAccessLevel : "read";
+  return parseLevel(CALENDAR_ACCESS_LEVELS, env.MICROSOFT_CALENDAR_ACCESS, "schedule");
+}
+
+/** `user`'s Calendar access ceiling: everyone's, or the elevated one when they are listed. */
+export function calendarAccessFor(env: Env, user: CeilingUser): CalendarAccessLevel {
+  return ceilingFor(env, CALENDAR_ACCESS_LEVELS, calendarAccess(env), env.MICROSOFT_ELEVATED_CALENDAR_ACCESS, user);
 }
 
 /**
@@ -289,7 +371,8 @@ function qualified(scope: string): string {
 }
 
 /**
- * The scopes a connection requests.
+ * The scopes a connection requests: each resource's at the highest ceiling any user can have,
+ * since who signs in is only known afterwards (see `requestCeiling`).
  * @param resourceUrlPatterns The resource types to grant; omitted grants every type, and `[]` none
  * beyond the base scopes.
  * @throws For a pattern that is not this gatekeeper's.
@@ -297,10 +380,13 @@ function qualified(scope: string): string {
 export function scopesFor(env: Env, resourceUrlPatterns?: readonly string[]): string[] {
   const scopes = new Set<string>(BASE_SCOPES);
   const patterns = resourceUrlPatterns ?? ALL_RESOURCES.map(resource => resource.urlPattern);
+  const sharePoint = requestCeiling(env, SHAREPOINT_ACCESS_LEVELS, sharePointAccess(env), env.MICROSOFT_ELEVATED_SHAREPOINT_ACCESS);
+  const outlook = requestCeiling(env, ACCESS_LEVELS, outlookAccess(env), env.MICROSOFT_ELEVATED_OUTLOOK_ACCESS);
+  const calendar = requestCeiling(env, CALENDAR_ACCESS_LEVELS, calendarAccess(env), env.MICROSOFT_ELEVATED_CALENDAR_ACCESS);
   for (const pattern of patterns) {
-    const needed = pattern === SHAREPOINT_RESOURCE.urlPattern ? SHAREPOINT_SCOPES[sharePointSites(env)][sharePointAccess(env)]
-      : pattern === OUTLOOK_RESOURCE.urlPattern ? OUTLOOK_SCOPES[outlookAccess(env)]
-      : pattern === CALENDAR_RESOURCE.urlPattern ? CALENDAR_SCOPES[calendarAccess(env)]
+    const needed = pattern === SHAREPOINT_RESOURCE.urlPattern ? SHAREPOINT_SCOPES[sharePointSites(env)][sharePoint]
+      : pattern === OUTLOOK_RESOURCE.urlPattern ? OUTLOOK_SCOPES[outlook]
+      : pattern === CALENDAR_RESOURCE.urlPattern ? CALENDAR_SCOPES[calendar]
       : undefined;
     if (needed === undefined) throw new Error(`Unknown Microsoft 365 resource type: ${pattern}`);
     for (const scope of needed) scopes.add(scope);
@@ -372,13 +458,14 @@ export function grantsSharedCalendars(grantedScopes: readonly string[], access: 
 }
 
 /**
- * The access a Calendar binding has: what it was configured with, the deployment's ceiling, and
- * the connection's grant, the lowest winning. Null when the grant has no calendar access at all.
+ * The access a Calendar binding has: what it was configured with, the user's ceiling, and the
+ * connection's grant, the lowest winning. Null when the grant has no calendar access at all.
  */
-export function effectiveCalendarAccess(env: Env, grantedScopes: readonly string[], configured: CalendarAccessLevel): CalendarAccessLevel | null {
+export function effectiveCalendarAccess(env: Env, grantedScopes: readonly string[], configured: CalendarAccessLevel,
+                                        user: CeilingUser): CalendarAccessLevel | null {
   const granted = grantedCalendarAccess(grantedScopes);
   if (granted === null) return null;
-  return lowerCalendarAccess(lowerCalendarAccess(configured, calendarAccess(env)), granted);
+  return lowerCalendarAccess(lowerCalendarAccess(configured, calendarAccessFor(env, user)), granted);
 }
 
 /**
@@ -401,23 +488,25 @@ export function grantsSharedMailboxes(grantedScopes: readonly string[], access: 
 }
 
 /**
- * The access an Outlook binding has: what it was configured with, the deployment's ceiling, and the
+ * The access an Outlook binding has: what it was configured with, the user's ceiling, and the
  * connection's grant, the lowest winning. Null when the grant has no mail access at all.
  */
-export function effectiveOutlookAccess(env: Env, grantedScopes: readonly string[], configured: OutlookAccessLevel): OutlookAccessLevel | null {
+export function effectiveOutlookAccess(env: Env, grantedScopes: readonly string[], configured: OutlookAccessLevel,
+                                       user: CeilingUser): OutlookAccessLevel | null {
   const granted = grantedOutlookAccess(grantedScopes);
   if (granted === null) return null;
-  return lowerAccess(lowerAccess(configured, outlookAccess(env)), granted);
+  return lowerAccess(lowerAccess(configured, outlookAccessFor(env, user)), granted);
 }
 
 /**
- * What a connection reaches in SharePoint: its grant, at no more than the deployment's ceiling. A
- * connection made when the ceiling was `write` keeps only `read` once the ceiling is lowered.
+ * What a connection reaches in SharePoint: its grant, at no more than the user's ceiling. A
+ * connection made when the ceiling was `write` keeps only `read` once the ceiling is lowered, or
+ * once the user is no longer elevated.
  */
-export function effectiveSharePoint(env: Env, grantedScopes: readonly string[]): SharePointGrant | null {
+export function effectiveSharePoint(env: Env, grantedScopes: readonly string[], user: CeilingUser): SharePointGrant | null {
   const granted = grantedSharePoint(grantedScopes);
   if (granted === null) return null;
-  return sharePointAccess(env) === "read" ? { ...granted, access: "read" } : granted;
+  return sharePointAccessFor(env, user) === "read" ? { ...granted, access: "read" } : granted;
 }
 
 /** Props baked into the Outlook gatekeeper Durable Object class for one binding. */

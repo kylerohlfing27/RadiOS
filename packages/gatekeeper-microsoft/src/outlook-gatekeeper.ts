@@ -249,10 +249,11 @@ export class OutlookGatekeeper extends DurableObject<Env, OutlookGatekeeperProps
     return this.ctx.exports.UserAccount.get(this.ctx.exports.UserAccount.idFromString(this.ctx.props.userObjectId));
   }
 
-  /** What the binding, the deployment and the grant together allow: never more than any of them. */
+  /** What the binding, the user's ceiling and the grant together allow: never more than any of them. */
   async #access(): Promise<OutlookAccessLevel> {
-    const scopes = await this.#account().getGrantedScopes();
-    const access = effectiveOutlookAccess(this.env, scopes, this.ctx.props.scope.access);
+    const account = this.#account();
+    const [scopes, identity] = await Promise.all([account.getGrantedScopes(), account.getIdentity()]);
+    const access = effectiveOutlookAccess(this.env, scopes, this.ctx.props.scope.access, identity);
     if (access === null) throw new Error("This Microsoft 365 connection no longer grants Outlook access. Reconnect the Microsoft 365 account.");
     if (this.ctx.props.scope.mailbox.kind === "shared" && !grantsSharedMailboxes(scopes, access)) {
       throw new Error("This Microsoft 365 connection no longer grants access to shared mailboxes. Reconnect the Microsoft 365 account.");

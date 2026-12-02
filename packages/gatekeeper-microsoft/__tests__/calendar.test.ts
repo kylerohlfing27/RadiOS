@@ -414,8 +414,8 @@ describe("the connection's permissions", () => {
     expect(grantedCalendarAccess(["User.Read"])).toBeNull();
     expect(grantedCalendarAccess(["https://graph.microsoft.com/Calendars.Read"])).toBe("read");
     expect(grantedCalendarAccess(["Calendars.ReadWrite"])).toBe("schedule");
-    expect(effectiveCalendarAccess(env("edit"), ["Calendars.ReadWrite"], "schedule")).toBe("edit");
-    expect(effectiveCalendarAccess(env("bogus"), ["Calendars.ReadWrite"], "schedule")).toBe("read");
+    expect(effectiveCalendarAccess(env("edit"), ["Calendars.ReadWrite"], "schedule", undefined)).toBe("edit");
+    expect(effectiveCalendarAccess(env("bogus"), ["Calendars.ReadWrite"], "schedule", undefined)).toBe("read");
     expect(grantsSharedCalendars(["Calendars.Read.Shared", "User.ReadBasic.All"], "read")).toBe(true);
     expect(grantsSharedCalendars(["Calendars.Read.Shared", "User.ReadBasic.All"], "edit")).toBe(false);
     expect(grantsSharedCalendars(["Calendars.ReadWrite.Shared"], "read")).toBe(false);

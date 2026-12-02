@@ -3,6 +3,7 @@ import {
   MicrosoftConfigurationError, SHAREPOINT_RESOURCE, acceptsTenant, effectiveSharePoint, fixedTenant, getBasePath, getRedirectUri,
   grantedResourcePatterns, grantedSharePoint, oauthEndpoints, scopesFor, sharePointAccess, tenantPolicy, type Env,
   OUTLOOK_RESOURCE, effectiveOutlookAccess, grantedOutlookAccess, grantsSharedMailboxes, outlookAccess,
+  CALENDAR_RESOURCE, calendarAccessFor, effectiveCalendarAccess, isElevated, outlookAccessFor, sharePointAccessFor,
 } from "../src/microsoft-env";
 
 const TENANT = "72f988bf-86f1-41af-91ab-2d7cd011db47";
@@ -150,11 +151,11 @@ describe("reading an Outlook grant", () => {
   });
 
   it("narrows a binding to the lowest of what it chose, the ceiling and the grant", () => {
-    expect(effectiveOutlookAccess(env(), [...mail, "Mail.Send"], "send")).toBe("send");
-    expect(effectiveOutlookAccess(env(), mail, "send")).toBe("draft");
-    expect(effectiveOutlookAccess(env({ MICROSOFT_OUTLOOK_ACCESS: "draft" }), [...mail, "Mail.Send"], "send")).toBe("draft");
-    expect(effectiveOutlookAccess(env(), [...mail, "Mail.Send"], "read")).toBe("read");
-    expect(effectiveOutlookAccess(env(), ["User.Read"], "send")).toBeNull();
+    expect(effectiveOutlookAccess(env(), [...mail, "Mail.Send"], "send", undefined)).toBe("send");
+    expect(effectiveOutlookAccess(env(), mail, "send", undefined)).toBe("draft");
+    expect(effectiveOutlookAccess(env({ MICROSOFT_OUTLOOK_ACCESS: "draft" }), [...mail, "Mail.Send"], "send", undefined)).toBe("draft");
+    expect(effectiveOutlookAccess(env(), [...mail, "Mail.Send"], "read", undefined)).toBe("read");
+    expect(effectiveOutlookAccess(env(), ["User.Read"], "send", undefined)).toBeNull();
   });
 
   it("opens shared mailboxes only with the .Shared permissions for the level", () => {
@@ -202,13 +203,75 @@ describe("reading a grant", () => {
     expect(grantedResourcePatterns(["User.Read", "Sites.Selected"])).toEqual([SHAREPOINT_RESOURCE.urlPattern]);
     // Every site wins when the grant holds both, whatever the deployment asked for.
     expect(grantedSharePoint([...write, "Sites.Selected"])).toMatchObject({ sites: "all", access: "write" });
-    expect(effectiveSharePoint(env({ MICROSOFT_SHAREPOINT_ACCESS: "read" }), ["User.Read", "Sites.Selected"])).toMatchObject({ access: "read" });
+    expect(effectiveSharePoint(env({ MICROSOFT_SHAREPOINT_ACCESS: "read" }), ["User.Read", "Sites.Selected"], undefined)).toMatchObject({ access: "read" });
   });
 
   it("narrows a binding to the lower of the deployment's ceiling and the grant", () => {
-    expect(effectiveSharePoint(env(), write)?.access).toBe("write");
-    expect(effectiveSharePoint(env(), read)?.access).toBe("read");
-    expect(effectiveSharePoint(env({ MICROSOFT_SHAREPOINT_ACCESS: "read" }), write)?.access).toBe("read");
-    expect(effectiveSharePoint(env({ MICROSOFT_SHAREPOINT_ACCESS: "read" }), ["User.Read"])).toBeNull();
+    expect(effectiveSharePoint(env(), write, undefined)?.access).toBe("write");
+    expect(effectiveSharePoint(env(), read, undefined)?.access).toBe("read");
+    expect(effectiveSharePoint(env({ MICROSOFT_SHAREPOINT_ACCESS: "read" }), write, undefined)?.access).toBe("read");
+    expect(effectiveSharePoint(env({ MICROSOFT_SHAREPOINT_ACCESS: "read" }), ["User.Read"], undefined)).toBeNull();
+  });
+});
+
+describe("elevated users", () => {
+  // Everyone reads; the listed users write, send and schedule.
+  const elevated = env({
+    MICROSOFT_SHAREPOINT_ACCESS: "read", MICROSOFT_OUTLOOK_ACCESS: "read", MICROSOFT_CALENDAR_ACCESS: "read",
+    MICROSOFT_ELEVATED_USERS: " Ada@Contoso.com, grace@contoso.com;\n  linus@contoso.com ,, ",
+    MICROSOFT_ELEVATED_SHAREPOINT_ACCESS: "write", MICROSOFT_ELEVATED_OUTLOOK_ACCESS: "send", MICROSOFT_ELEVATED_CALENDAR_ACCESS: "schedule",
+  });
+  const ada = { username: "ada@contoso.com" };
+  const bob = { username: "bob@contoso.com", email: "bob@contoso.com" };
+
+  it("matches a listed sign-in name or mail address, in any case, and no one else", () => {
+    expect(isElevated(elevated, ada)).toBe(true);
+    expect(isElevated(elevated, { username: "GRACE@CONTOSO.COM" })).toBe(true);
+    expect(isElevated(elevated, { username: "l.torvalds@contoso.onmicrosoft.com", email: "Linus@contoso.com" })).toBe(true);
+    expect(isElevated(elevated, bob)).toBe(false);
+    expect(isElevated(elevated, {})).toBe(false);
+    expect(isElevated(elevated, undefined)).toBe(false);
+    expect(isElevated(env(), ada)).toBe(false);
+  });
+
+  it("gives listed users the elevated ceilings and everyone else everyone's", () => {
+    expect([sharePointAccessFor(elevated, ada), outlookAccessFor(elevated, ada), calendarAccessFor(elevated, ada)])
+      .toEqual(["write", "send", "schedule"]);
+    expect([sharePointAccessFor(elevated, bob), outlookAccessFor(elevated, bob), calendarAccessFor(elevated, bob)])
+      .toEqual(["read", "read", "read"]);
+    expect(sharePointAccessFor(elevated, undefined)).toBe("read");
+  });
+
+  it("only ever raises: an unset elevated ceiling is everyone's, a lower or misspelled one changes nothing", () => {
+    const unset = env({ MICROSOFT_OUTLOOK_ACCESS: "draft", MICROSOFT_ELEVATED_USERS: "ada@contoso.com" });
+    expect(outlookAccessFor(unset, ada)).toBe("draft");
+    expect(outlookAccessFor(env({ MICROSOFT_OUTLOOK_ACCESS: "draft", MICROSOFT_ELEVATED_USERS: "ada@contoso.com",
+      MICROSOFT_ELEVATED_OUTLOOK_ACCESS: "read" }), ada)).toBe("draft");
+    expect(calendarAccessFor(env({ MICROSOFT_CALENDAR_ACCESS: "read", MICROSOFT_ELEVATED_USERS: "ada@contoso.com",
+      MICROSOFT_ELEVATED_CALENDAR_ACCESS: "everything" }), ada)).toBe("read");
+  });
+
+  it("holds each binding to its user's ceiling, still under the grant and the binding's own level", () => {
+    const mail = ["User.Read", "Mail.ReadWrite", "Mail.Send", "People.Read"];
+    expect(effectiveOutlookAccess(elevated, mail, "send", ada)).toBe("send");
+    expect(effectiveOutlookAccess(elevated, mail, "draft", ada)).toBe("draft");
+    expect(effectiveOutlookAccess(elevated, mail, "send", bob)).toBe("read");
+    expect(effectiveOutlookAccess(elevated, ["User.Read", "Mail.Read", "People.Read"], "send", ada)).toBe("read");
+    expect(effectiveCalendarAccess(elevated, ["Calendars.ReadWrite"], "schedule", ada)).toBe("schedule");
+    expect(effectiveCalendarAccess(elevated, ["Calendars.ReadWrite"], "schedule", bob)).toBe("read");
+    const write = ["User.Read", "Sites.ReadWrite.All", "Files.ReadWrite.All"];
+    expect(effectiveSharePoint(elevated, write, ada)?.access).toBe("write");
+    expect(effectiveSharePoint(elevated, write, bob)?.access).toBe("read");
+  });
+
+  it("asks Microsoft for the highest ceiling anyone has, since who signs in is only known after", () => {
+    const scopes = scopesFor(elevated, [SHAREPOINT_RESOURCE.urlPattern, OUTLOOK_RESOURCE.urlPattern, CALENDAR_RESOURCE.urlPattern]);
+    expect(scopes).toEqual(expect.arrayContaining([
+      "https://graph.microsoft.com/Sites.ReadWrite.All", "https://graph.microsoft.com/Mail.Send",
+      "https://graph.microsoft.com/Calendars.ReadWrite",
+    ]));
+    // With no one listed, the elevated ceilings ask for nothing more.
+    const nobody = env({ MICROSOFT_SHAREPOINT_ACCESS: "read", MICROSOFT_ELEVATED_USERS: " , ", MICROSOFT_ELEVATED_SHAREPOINT_ACCESS: "write" });
+    expect(scopesFor(nobody, [SHAREPOINT_RESOURCE.urlPattern])).not.toContain("https://graph.microsoft.com/Sites.ReadWrite.All");
   });
 });
