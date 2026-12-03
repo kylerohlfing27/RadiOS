@@ -1,5 +1,6 @@
 import { RpcStub } from "capnweb";
 import type { ChatReadState, ChatTimelineHead, UnreadStateScope, UnreadStateSubscriber, UserUnreadState, UnreadThread, UserUnreadSummary, WorkspaceUnreadSummary } from "@gadgets/workshop-shared/api";
+import { adminOnlyGatekeepers, isDeploymentAdmin } from "./auth/config.js";
 import { ADMIN_ACCESS_ERROR_CODES, createAdminAccessError, type AdminUserView, type PinnedConnection } from "@gadgets/workshop-shared/api";
 import { WorkspaceMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, RedactedAiModelConfig, ModelKind, modelKind, CollaboratorRole, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, BlueprintMetadata, BlueprintLibrarySummary, BlueprintSource, BlueprintUserSummary, BLUEPRINT_SCREENSHOT_R2_PREFIX, GatekeeperVendorInfo, OutputSummary, ListOutputsResult, AUTH_ERROR_CODES, createAuthError, ConnectFlowStart, validateCommitEmail, NotificationSubscriber, NotificationMute, UserNotification, type DeviceSessionHandoffStart, type WebPushSubscription } from '@gadgets/workshop-shared/api';
 import { ActionDescription, Gatekeeper, GatekeeperUser, GatekeeperUserVerifier, GatekeeperVendor, AccountDescription, VendorDescription, GatekeeperConnectCallback, ConnectHandoff, SupportedResource, ResourceConfiguratorFrame, AppUiContext, GatekeeperUiFrame, GatekeeperUserSelection, GatekeeperUserSelectionExchange, RedeemedGatekeeperUserSelection, getResourceTypeId, findResourceType } from "@gadgets/workshop-shared/gatekeeper";
@@ -24,6 +25,7 @@ import type { AdminSettings } from "./admin-settings.js";
 import { deleteBlueprintContent } from "./blueprint-archive.js";
 import { isReservedBlueprintKey, readBlueprintKvRecord } from "./storage-schema/blueprints-kv.js";
 import { filterEnabledResources, isResourceDisabled, readAdminConfig } from "./admin-config.js";
+import type { AdminConfig } from "./storage-schema/admin-settings-storage.js";
 import { buildGatekeeperVendorMap } from "./auth/auth-vendors.js";
 import { CONNECT_FLOW_LIFETIME_MS, handoffTargetOrigin, hashPresentedSecret, hashSecret, newSecretToken, PENDING_HANDOFF_LIFETIME_MS } from "./connect-handoff.js";
 import {
@@ -2150,7 +2152,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     // Admin-disabled resources/gatekeepers are filtered out here, which also covers the agent (the
     // Overseer's connectable-vendor/resource list is sourced from this method).
     let config = await readAdminConfig(this.env);
-    let disabledGatekeeperSet = new Set(config.disabledGatekeepers);
+    let disabledGatekeeperSet = this.#withheldGatekeepers(config);
 
     let promises: Promise<GatekeeperVendorInfo | null>[] = [];
 
@@ -2194,7 +2196,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     if (!vendor) {
       throw new Error("No such service: " + vendorId);
     }
-    if ((await readAdminConfig(this.env)).disabledGatekeepers.includes(vendorId.toLowerCase())) {
+    if (this.#withheldGatekeepers(await readAdminConfig(this.env)).has(vendorId.toLowerCase())) {
       throw new Error(`The "${vendorId}" gatekeeper is disabled on this deployment.`);
     }
 
@@ -2437,7 +2439,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     let record = this.storage.connectedAccounts.get(accountId);
     if (!record?.description.providesUi) return undefined;
     let config = await readAdminConfig(this.env);
-    if (config.disabledGatekeepers.includes(record.vendorId)) return undefined;
+    if (this.#withheldGatekeepers(config).has(record.vendorId)) return undefined;
     if (record.autoProvisioned) {
       if (ambientGatekeeperMode(config, record.vendorId) === "disabled") return undefined;
     }
@@ -2545,7 +2547,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     // Snapshot the admin config once for this subscription. Changes take effect when the client
     // re-subscribes (e.g. on reconnect), matching other deployment config.
     let config = await readAdminConfig(this.env);
-    let disabledGatekeeperSet = new Set(config.disabledGatekeepers);
+    let disabledGatekeeperSet = this.#withheldGatekeepers(config);
 
     const subscriberUserId = this.storage.profile.get().id;
     async function notifyAdd(record: ConnectedAccountRecord) {
@@ -3130,6 +3132,18 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       resourceTypeId: resource.id, action};
   }
 
+  // The gatekeepers this user may not use: those an admin disabled, plus, unless this user is a
+  // deployment admin, those the deployment reserves for admins (ADMIN_ONLY_GATEKEEPERS). Each check
+  // that honors a disabled gatekeeper reads this instead, so an admin-only one is disabled for
+  // everyone else everywhere a disabled one is: listed nowhere, never connected, never granted.
+  #withheldGatekeepers(config: AdminConfig): Set<string> {
+    let withheld = new Set(config.disabledGatekeepers);
+    if (!isDeploymentAdmin(this.env, this.storage.profile.get().id)) {
+      for (let id of adminOnlyGatekeepers(this.env)) withheld.add(id);
+    }
+    return withheld;
+  }
+
   // Block whole gatekeepers + disabled resources at the core-side chokepoints where a gatekeeper
   // class is minted (reached only via the user/UI-facing Overseer.newGatekeeper, blueprint
   // instantiation, and the agent's createExternalResource -- never from gadget code). An ambient
@@ -3139,7 +3153,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
   async #assertResourceEnabled(vendorId: string, resource: SupportedResource) {
     let config = await readAdminConfig(this.env);
     let normalized = vendorId.toLowerCase();
-    if (config.disabledGatekeepers.includes(normalized) ||
+    if (this.#withheldGatekeepers(config).has(normalized) ||
         ambientGatekeeperMode(config, normalized) === "disabled") {
       throw new Error(
           `The "${vendorId}" gatekeeper is disabled on this deployment by an administrator.`);
@@ -3188,7 +3202,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     vendorId = vendorId.toLowerCase();
 
     let config = await readAdminConfig(this.env);
-    if (config.disabledGatekeepers.includes(vendorId)) return [];
+    if (this.#withheldGatekeepers(config).has(vendorId)) return [];
 
     await this.#ensureAutoProvisionedAccounts();
 

@@ -47,6 +47,20 @@ export function isDeploymentAdmin(env: Cloudflare.Env, name: string | undefined)
   return admins.some(admin => typeof admin === "string" && asciiLowerCase(admin) === lowered);
 }
 
+/**
+ * The gatekeeper vendor ids the ADMIN_ONLY_GATEKEEPERS binding lists, lowercased: connectors only
+ * deployment admins may connect or grant. Empty when unset.
+ */
+export function adminOnlyGatekeepers(env: Cloudflare.Env): ReadonlySet<string> {
+  let listed: unknown = env.ADMIN_ONLY_GATEKEEPERS;
+  if (!listed) return new Set();
+  if (typeof listed === "string") listed = JSON.parse(listed);
+  if (!Array.isArray(listed) || !listed.every(id => typeof id === "string")) {
+    throw new TypeError("ADMIN_ONLY_GATEKEEPERS must be configured as an array of gatekeeper ids.");
+  }
+  return new Set(listed.map(id => asciiLowerCase(id)));
+}
+
 // Only ASCII letters are folded: toLowerCase() also folds some other characters onto ASCII ones,
 // such as the Kelvin sign onto "k", which would let a look-alike name match an admin's.
 const asciiLowerCase = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase());

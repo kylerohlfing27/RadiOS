@@ -10,6 +10,11 @@ declare global {
       // (which is what a secret binding, can carry).
       ADMINS?: string[] | string;
 
+      // Gatekeeper vendor ids (e.g. "mcp") only ADMINS may connect: to everyone else they are
+      // withheld as if disabled. The same JSON array forms as ADMINS. Deployment-controlled like
+      // ADMINS, so an admin session cannot widen it. See adminOnlyGatekeepers() in auth/config.ts.
+      ADMIN_ONLY_GATEKEEPERS?: string[] | string;
+
       // The Models tab's admin settings a deployment has until an admin changes one: a JSON object
       // of the AdminConfig fields ADMIN_CONFIG_SEED_FIELDS lists, or the same object as a JSON
       // string (a secret's form). See effectiveAdminConfig() in admin-config.ts.
