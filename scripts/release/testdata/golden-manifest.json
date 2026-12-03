@@ -575,6 +575,68 @@
         "BASE_URL": "$PUBLIC_BASE_URL/gatekeeper/homeassistant"
       }
     },
+    "gatekeeper-hubspot": {
+      "bindings": [
+        {
+          "name": "MCP_OAUTH_CLIENTS",
+          "text": "$SECRET(MCP_OAUTH_CLIENTS)",
+          "type": "secret_text"
+        }
+      ],
+      "compatibilityDate": "2026-09-04",
+      "compatibilityFlags": [
+        "allow_irrevocable_stub_storage",
+        "global_fetch_strictly_public"
+      ],
+      "inputs": [
+        {
+          "consoleUrl": "https://app.hubspot.com/l/mcp-auth-apps/",
+          "help": "HubSpot's MCP server offers no dynamic client registration, so the gatekeeper signs users in with a client you create in HubSpot. Enter it as {\"mcp.hubspot.com\":{\"clientId\":\"…\",\"clientSecret\":\"…\"}}. Each user still signs in with their own HubSpot account.",
+          "kind": "secret",
+          "label": "HubSpot MCP connector client (JSON)",
+          "name": "MCP_OAUTH_CLIENTS",
+          "redirectUriTemplate": "{PUBLIC_BASE_URL}/gatekeeper/hubspot/oauth",
+          "setupSteps": [
+            "In HubSpot, go to Development, then MCP Connectors, and select Create MCP connector.",
+            "Name it, and add the redirect URL below.",
+            "Copy the connector's client ID and client secret into the JSON above."
+          ]
+        }
+      ],
+      "installable": true,
+      "kind": "gatekeeper",
+      "mainModule": "hubspot.js",
+      "migrations": [
+        {
+          "new_sqlite_classes": [
+            "McpAccount",
+            "McpGatekeeperImpl"
+          ],
+          "tag": "v0"
+        }
+      ],
+      "modules": [
+        {
+          "name": "hubspot.js",
+          "r2Key": "blobs/modules/d2a43bbcc221c2563f49cda534ee44c8274a7911b1334730e1deb673b60cc657",
+          "sha256": "d2a43bbcc221c2563f49cda534ee44c8274a7911b1334730e1deb673b60cc657",
+          "size": 60,
+          "type": "esm"
+        }
+      ],
+      "observability": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "logs": {
+          "invocation_logs": false
+        }
+      },
+      "shortName": "hubspot",
+      "vars": {
+        "BASE_URL": "$PUBLIC_BASE_URL/gatekeeper/hubspot",
+        "MCP_ALLOW_INSECURE": "false"
+      }
+    },
     "gatekeeper-linear": {
       "bindings": [
         {

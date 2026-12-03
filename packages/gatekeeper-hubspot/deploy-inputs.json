@@ -1,0 +1,15 @@
+[
+  {
+    "name": "MCP_OAUTH_CLIENTS",
+    "kind": "secret",
+    "label": "HubSpot MCP connector client (JSON)",
+    "help": "HubSpot's MCP server offers no dynamic client registration, so the gatekeeper signs users in with a client you create in HubSpot. Enter it as {\"mcp.hubspot.com\":{\"clientId\":\"…\",\"clientSecret\":\"…\"}}. Each user still signs in with their own HubSpot account.",
+    "consoleUrl": "https://app.hubspot.com/l/mcp-auth-apps/",
+    "setupSteps": [
+      "In HubSpot, go to Development, then MCP Connectors, and select Create MCP connector.",
+      "Name it, and add the redirect URL below.",
+      "Copy the connector's client ID and client secret into the JSON above."
+    ],
+    "redirectUriTemplate": "{PUBLIC_BASE_URL}/gatekeeper/hubspot/oauth"
+  }
+]
