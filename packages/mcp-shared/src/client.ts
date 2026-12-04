@@ -571,6 +571,16 @@ export class McpClient {
   }
 
   /**
+   * Lists every tool as a bounded summary: name, short title and description, and annotations, but
+   * no input schema. A server whose schemas overflow `listTools`'s byte budget usually fits whole
+   * here, so callers that only choose tools by name and policy can still see the complete catalog.
+   * Resolve a full definition with `findTool` before calling one.
+   */
+  async listToolSummaries(maxTools: number): Promise<ToolCatalog> {
+    return this.#list({ maxTools, project: clampToolSummary });
+  }
+
+  /**
    * Surveys names without retaining descriptions, schemas, or policy annotations. Resolve a full
    * definition with `findTool` before use.
    */

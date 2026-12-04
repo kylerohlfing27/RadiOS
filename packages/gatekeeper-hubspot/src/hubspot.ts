@@ -35,7 +35,7 @@ import { generateSessionTypes, sessionTypeName } from "@gadgets/mcp-shared/schem
 import { McpAccountBase, type ConnectedServer, type ConnectOutcome }
   from "@gadgets/mcp-shared/account";
 import { generateNonce } from "@gadgets/mcp-shared/connect-nonce";
-import { fetchTools, type ConnectionAccount } from "@gadgets/mcp-shared/connection";
+import { fetchToolSummaries, type ConnectionAccount } from "@gadgets/mcp-shared/connection";
 import { McpSessionBase } from "@gadgets/mcp-shared/session";
 import { McpFacetBase } from "@gadgets/mcp-shared/facet";
 import {
@@ -226,7 +226,7 @@ export class GatekeeperUserImpl
     }
 
     // View-only: the grant names HubSpot's read-only tools as they are now, whatever was asked.
-    const { tools, truncated } = await fetchTools(this.env, this.#account(), server.endpoint);
+    const { tools, truncated } = await fetchToolSummaries(this.env, this.#account(), server.endpoint);
     requireCompleteCatalogForToolSelection(truncated);
     const scope: ToolScope = { tools: readOnlyScopeTools(tools, asked.tools) };
 
@@ -283,7 +283,7 @@ class HubSpotConfiguratorUI extends RpcTarget implements HubSpotConfiguratorRpc 
   #tools(): Promise<ToolCatalog> {
     this.#toolsPromise ??= (async () => {
       const server = await this.#account.getServer();
-      return await fetchTools(this.#env, this.#account, server.endpoint);
+      return await fetchToolSummaries(this.#env, this.#account, server.endpoint);
     })();
     return this.#toolsPromise;
   }

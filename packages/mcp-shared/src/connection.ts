@@ -201,3 +201,17 @@ export async function fetchTools(
   return withClient(env, account, endpoint,
     client => client.listTools(MAX_TOOLS_PER_SERVER, include), options);
 }
+
+/**
+ * Lists an endpoint's tools as schema-free summaries (see `McpClient.listToolSummaries`), bounded by
+ * `MAX_TOOLS_PER_SERVER`. For choosing tools by name and policy when full definitions don't fit.
+ */
+export async function fetchToolSummaries(
+  env: ConnectionEnv,
+  account: ConnectionAccount,
+  endpoint: string,
+  options?: WithClientOptions,
+): Promise<ToolCatalog> {
+  return withClient(env, account, endpoint,
+    client => client.listToolSummaries(MAX_TOOLS_PER_SERVER), options);
+}

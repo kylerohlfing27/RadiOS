@@ -301,6 +301,25 @@ describe("McpClient.listTools", () => {
     expect(index.tools.map(tool => tool.name)).toEqual([...selected]);
   });
 
+  it("lists every tool as a summary, with its policy hints, when full definitions overflow the budget", async () => {
+    const wireTools = Array.from({ length: 40 }, (_, i) => ({
+      name: `crm_tool_${i}`,
+      description: "x".repeat(4000),
+      inputSchema: { type: "object", description: "y".repeat(19_000) },
+      annotations: { readOnlyHint: i % 2 === 0 },
+    }));
+    stubPages([{ tools: wireTools }]);
+    const client = new McpClient("https://mcp.example.com/mcp", async () => null);
+
+    expect((await client.listTools(200)).truncated).toBe(true);
+
+    const summaries = await client.listToolSummaries(200);
+    expect(summaries.truncated).toBe(false);
+    expect(summaries.tools.map(tool => tool.name)).toEqual(wireTools.map(tool => tool.name));
+    expect(summaries.tools[0]).not.toHaveProperty("inputSchema");
+    expect(summaries.tools.filter(tool => tool.annotations?.readOnlyHint)).toHaveLength(20);
+  });
+
   it("stops paging once every requested index entry is found", async () => {
     const calls = stubPages([{
       tools: [{ name: "jira_search" }, { name: "jira_create" }],
