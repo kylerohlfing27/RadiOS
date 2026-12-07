@@ -89,3 +89,17 @@ export function nonAdminModels(env: Cloudflare.Env): ReadonlySet<string> | undef
   }
   return new Set(listed);
 }
+
+/**
+ * The gatekeeper vendor ids the SINGLE_ACCOUNT_GATEKEEPERS binding lists, lowercased: vendors a user
+ * may hold only one account of with valid credentials. Empty when unset.
+ */
+export function singleAccountGatekeepers(env: Cloudflare.Env): ReadonlySet<string> {
+  let listed: unknown = env.SINGLE_ACCOUNT_GATEKEEPERS;
+  if (!listed) return new Set();
+  if (typeof listed === "string") listed = JSON.parse(listed);
+  if (!Array.isArray(listed) || !listed.every(id => typeof id === "string")) {
+    throw new TypeError("SINGLE_ACCOUNT_GATEKEEPERS must be configured as an array of gatekeeper ids.");
+  }
+  return new Set(listed.map(id => asciiLowerCase(id)));
+}

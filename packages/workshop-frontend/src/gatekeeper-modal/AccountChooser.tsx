@@ -60,6 +60,9 @@ export function AccountChooser({
   onGrantAccess?: (id: number) => void
 }) {
   const isEmailMailbox = vendorId === 'email' && resourceTitle === 'Email Mailbox'
+  // A deployment that allows one account of this vendor offers no second while one is connected;
+  // an expired one is reconnected from its row instead.
+  const singleAccountConnected = accounts.some(a => a.credentialsValid && a.vendorDescription.singleAccount)
 
   return (
     <section className="overflow-hidden rounded-xl border border-kumo-line bg-kumo-base">
@@ -142,7 +145,7 @@ export function AccountChooser({
           )
         })}
 
-        {(!isEmailMailbox || accounts.length === 0) && (
+        {(!isEmailMailbox || accounts.length === 0) && !singleAccountConnected && (
           <button
             type="button"
             onClick={onConnect}

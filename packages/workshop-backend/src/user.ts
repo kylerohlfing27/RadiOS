@@ -1,6 +1,6 @@
 import { RpcStub } from "capnweb";
 import type { ChatReadState, ChatTimelineHead, UnreadStateScope, UnreadStateSubscriber, UserUnreadState, UnreadThread, UserUnreadSummary, WorkspaceUnreadSummary } from "@gadgets/workshop-shared/api";
-import { adminOnlyGatekeepers, isDeploymentAdmin, nonAdminModels } from "./auth/config.js";
+import { adminOnlyGatekeepers, isDeploymentAdmin, nonAdminModels, singleAccountGatekeepers } from "./auth/config.js";
 import { ADMIN_ACCESS_ERROR_CODES, createAdminAccessError, type AdminUserView, type PinnedConnection } from "@gadgets/workshop-shared/api";
 import { WorkspaceMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, RedactedAiModelConfig, ModelKind, modelKind, CollaboratorRole, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, BlueprintMetadata, BlueprintLibrarySummary, BlueprintSource, BlueprintUserSummary, BLUEPRINT_SCREENSHOT_R2_PREFIX, GatekeeperVendorInfo, OutputSummary, ListOutputsResult, AUTH_ERROR_CODES, createAuthError, ConnectFlowStart, validateCommitEmail, NotificationSubscriber, NotificationMute, UserNotification, type DeviceSessionHandoffStart, type WebPushSubscription } from '@gadgets/workshop-shared/api';
 import { ActionDescription, Gatekeeper, GatekeeperUser, GatekeeperUserVerifier, GatekeeperVendor, AccountDescription, VendorDescription, GatekeeperConnectCallback, ConnectHandoff, SupportedResource, ResourceConfiguratorFrame, AppUiContext, GatekeeperUiFrame, GatekeeperUserSelection, GatekeeperUserSelectionExchange, RedeemedGatekeeperUserSelection, getResourceTypeId, findResourceType } from "@gadgets/workshop-shared/gatekeeper";
@@ -2201,7 +2201,8 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
             return null;
           }
 
-          return {id, description, supportedResources: enabledResources};
+          return {id, description: this.#withSingleAccount(id, description),
+                  supportedResources: enabledResources};
         } catch (err) {
           logger.warn("failed to load gatekeeper vendor", {
             event: "gatekeeper.vendor.load.failed", vendorId: id, error: err,
@@ -2221,6 +2222,11 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     }
     if (this.#withheldGatekeepers(await readAdminConfig(this.env)).has(vendorId.toLowerCase())) {
       throw new Error(`The "${vendorId}" gatekeeper is disabled on this deployment.`);
+    }
+    if (this.#validSingleAccount(vendorId)) {
+      let name = await vendor.describe().then(d => d.displayName, () => vendorId);
+      throw new Error(`You're already connected to ${name}. Use that connection, or disconnect it ` +
+          "on the Connectors page to sign in with a different account.");
     }
 
     let accountId = this.storage.nextAccountId.get();
@@ -2265,6 +2271,23 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       }
       if (rec) yield rec;
     }
+  }
+
+  // For a vendor the deployment allows one account of (SINGLE_ACCOUNT_GATEKEEPERS), the user's
+  // account of it whose credentials are valid, other than `excludeId`. Undefined for any other
+  // vendor, and when every account of it has expired, so reconnecting stays possible.
+  #validSingleAccount(vendorId: string, excludeId?: number): ConnectedAccountRecord | undefined {
+    if (!singleAccountGatekeepers(this.env).has(vendorId.toLowerCase())) return undefined;
+    for (let rec of this.#connectedAccountRecords()) {
+      if (rec.id !== excludeId && rec.vendorId === vendorId && areCredentialsValid(rec)) return rec;
+    }
+    return undefined;
+  }
+
+  // `description` marked for UIs when the deployment allows one account of `vendorId`.
+  #withSingleAccount(vendorId: string, description: VendorDescription): VendorDescription {
+    return singleAccountGatekeepers(this.env).has(vendorId.toLowerCase())
+      ? { ...description, singleAccount: true } : description;
   }
 
   // Whether this user already has a connected account for the given vendor.
@@ -2561,6 +2584,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
 
     let connectedAccounts = this.storage.connectedAccounts;
     let vendors = this.vendors;
+    let withSingleAccount = this.#withSingleAccount.bind(this);
 
     subscriber = subscriber.dup();  // keep stub after return
 
@@ -2640,7 +2664,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       let credentialsValid = areCredentialsValid(record);
 
       seenIds.add(record.id);
-      subscriber.add(record.id, record.description, vendorDescription,
+      subscriber.add(record.id, record.description, withSingleAccount(record.vendorId, vendorDescription),
           supportedResources, credentialsValid, record.vendorId).catch(unsubscribe)
     }
 
@@ -2852,6 +2876,14 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       // OAuth providers often return the currently logged-in identity when the user tries to add
       // another account. Avoid showing duplicate account rows: keep the existing record stable for
       // any UI references, and revoke the newly-created duplicate grant.
+      await record.account.revoke();
+      return;
+    }
+    // Two sign-ins started while none was connected can both finish: keep the first.
+    if (this.#validSingleAccount(record.vendorId, record.id)) {
+      logger.info("second account of a single-account vendor discarded", {
+        event: "account.single.duplicate.discarded", vendorId: record.vendorId, accountId: record.id,
+      });
       await record.account.revoke();
       return;
     }

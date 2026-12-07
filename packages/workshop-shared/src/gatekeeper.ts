@@ -77,6 +77,13 @@ export type VendorDescription = {
    * management UI (see AccountDescription.singleton / .providesUi).
    */
   autoProvisionsAccount?: boolean;
+
+  /**
+   * Set by the Workshop, never by a gatekeeper: true when the deployment allows each user only one
+   * account of this vendor with valid credentials (SINGLE_ACCOUNT_GATEKEEPERS), so a UI offers no
+   * second account while one is connected.
+   */
+  singleAccount?: boolean;
 }
 
 /**
@@ -87,6 +94,7 @@ export type VendorDescription = {
 export type GatekeeperUserProfileSnapshot = {
   /** The user's Workshop display name at the time of the snapshot. */
   displayName: string;
+
 };
 
 /**

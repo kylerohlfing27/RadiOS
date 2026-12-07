@@ -20,6 +20,11 @@ declare global {
       // array forms as ADMINS, and deployment-controlled like it. See nonAdminModels().
       NON_ADMIN_MODELS?: string[] | string;
 
+      // Gatekeeper vendor ids a user may hold only one account of with valid credentials: while one
+      // is connected, connecting another is refused (reconnecting an expired one is not). The same
+      // JSON array forms as ADMINS. See singleAccountGatekeepers() in auth/config.ts.
+      SINGLE_ACCOUNT_GATEKEEPERS?: string[] | string;
+
       // The Models tab's admin settings a deployment has until an admin changes one: a JSON object
       // of the AdminConfig fields ADMIN_CONFIG_SEED_FIELDS lists, or the same object as a JSON
       // string (a secret's form). See effectiveAdminConfig() in admin-config.ts.
