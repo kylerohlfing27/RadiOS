@@ -74,3 +74,18 @@ export function isPasswordAuthEnabled(env: Cloudflare.Env): boolean {
   if (env.DISABLE_PASSWORD_AUTH !== "true") return true;
   return !hasAuthGatekeepers(env);
 }
+
+/**
+ * The model IDs the NON_ADMIN_MODELS binding lists: the only models a user who is not a deployment
+ * admin may list or run. Undefined when unset, which limits nobody. Model IDs are compared exactly,
+ * as the pickers spell them.
+ */
+export function nonAdminModels(env: Cloudflare.Env): ReadonlySet<string> | undefined {
+  let listed: unknown = env.NON_ADMIN_MODELS;
+  if (listed === undefined || listed === null || listed === "") return undefined;
+  if (typeof listed === "string") listed = JSON.parse(listed);
+  if (!Array.isArray(listed) || !listed.every(id => typeof id === "string")) {
+    throw new TypeError("NON_ADMIN_MODELS must be configured as an array of model IDs.");
+  }
+  return new Set(listed);
+}

@@ -1,6 +1,6 @@
 import { RpcStub } from "capnweb";
 import type { ChatReadState, ChatTimelineHead, UnreadStateScope, UnreadStateSubscriber, UserUnreadState, UnreadThread, UserUnreadSummary, WorkspaceUnreadSummary } from "@gadgets/workshop-shared/api";
-import { adminOnlyGatekeepers, isDeploymentAdmin } from "./auth/config.js";
+import { adminOnlyGatekeepers, isDeploymentAdmin, nonAdminModels } from "./auth/config.js";
 import { ADMIN_ACCESS_ERROR_CODES, createAdminAccessError, type AdminUserView, type PinnedConnection } from "@gadgets/workshop-shared/api";
 import { WorkspaceMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, RedactedAiModelConfig, ModelKind, modelKind, CollaboratorRole, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, BlueprintMetadata, BlueprintLibrarySummary, BlueprintSource, BlueprintUserSummary, BLUEPRINT_SCREENSHOT_R2_PREFIX, GatekeeperVendorInfo, OutputSummary, ListOutputsResult, AUTH_ERROR_CODES, createAuthError, ConnectFlowStart, validateCommitEmail, NotificationSubscriber, NotificationMute, UserNotification, type DeviceSessionHandoffStart, type WebPushSubscription } from '@gadgets/workshop-shared/api';
 import { ActionDescription, Gatekeeper, GatekeeperUser, GatekeeperUserVerifier, GatekeeperVendor, AccountDescription, VendorDescription, GatekeeperConnectCallback, ConnectHandoff, SupportedResource, ResourceConfiguratorFrame, AppUiContext, GatekeeperUiFrame, GatekeeperUserSelection, GatekeeperUserSelectionExchange, RedeemedGatekeeperUserSelection, getResourceTypeId, findResourceType } from "@gadgets/workshop-shared/gatekeeper";
@@ -1486,6 +1486,23 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
   }
 
   #listModels(models: GatewayModels | null, kind: ModelKind): AiChatAuthorInfo[] {
+    let allowed = this.#allowedModels();
+    let all = this.#listAllModels(models, kind);
+    return allowed ? all.filter(model => allowed.has(model.id)) : all;
+  }
+
+  /**
+   * The models this user may list and run when the deployment limits users who are not admins to
+   * some (NON_ADMIN_MODELS), or undefined when nothing limits this user. A model outside it is
+   * offered nowhere and resolves to nothing, so neither a stale choice nor an old chat runs it.
+   */
+  #allowedModels(): ReadonlySet<string> | undefined {
+    let allowed = nonAdminModels(this.env);
+    if (!allowed || isDeploymentAdmin(this.env, this.storage.profile.get().id)) return undefined;
+    return allowed;
+  }
+
+  #listAllModels(models: GatewayModels | null, kind: ModelKind): AiChatAuthorInfo[] {
     let result: AiChatAuthorInfo[] = [];
 
     // When AI Gateway mode is active, include the gateway models the deployment offers.
@@ -1714,6 +1731,11 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       result.aiModel = this.#resolveModel(modelId, models);
       if (!result.aiModel) {
         models?.refuseDisabled(modelId);
+        if (this.#allowedModels()?.has(modelId) === false) {
+          let name = models?.get(modelId)?.name ?? modelId;
+          throw new Error(`The "${name}" model is available to administrators only on this ` +
+              "deployment. Switch this chat to a model you can use.");
+        }
         // No gateway model has the ID, so a stored model with it is one the deployment keeps
         // users from running.
         let stored = this.storage.aiModels.get(modelId);
@@ -1751,6 +1773,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
    * stored model resolves on a gateway deployment whose users may not add their own.
    */
   #resolveModel(id: string, models: GatewayModels | null): UserAiModelRecord | undefined {
+    if (this.#allowedModels()?.has(id) === false) return undefined;
     if (models?.get(id)) return models.resolve(id);
     return models && !models.userModels ? undefined : this.storage.aiModels.get(id);
   }

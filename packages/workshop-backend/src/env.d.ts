@@ -15,6 +15,11 @@ declare global {
       // ADMINS, so an admin session cannot widen it. See adminOnlyGatekeepers() in auth/config.ts.
       ADMIN_ONLY_GATEKEEPERS?: string[] | string;
 
+      // Model IDs (as the model pickers name them, e.g. "cloudflare/auto") the only models users
+      // who are not deployment admins (ADMINS) may list or run. Unset: no such limit. The same JSON
+      // array forms as ADMINS, and deployment-controlled like it. See nonAdminModels().
+      NON_ADMIN_MODELS?: string[] | string;
+
       // The Models tab's admin settings a deployment has until an admin changes one: a JSON object
       // of the AdminConfig fields ADMIN_CONFIG_SEED_FIELDS lists, or the same object as a JSON
       // string (a secret's form). See effectiveAdminConfig() in admin-config.ts.
