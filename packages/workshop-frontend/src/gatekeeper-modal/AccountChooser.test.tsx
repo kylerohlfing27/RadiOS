@@ -22,7 +22,7 @@ afterEach(() => {
 function hubspot(credentialsValid: boolean, singleAccount: boolean): AccountOption {
   return {
     id: 1,
-    description: { displayName: 'me@example.com' },
+    description: { displayName: 'me@example.com', avatar: { url: 'https://example.com/avatar' } },
     vendorId: 'hubspot',
     vendorDescription: { displayName: 'HubSpot', url: 'https://hubspot.com', ...(singleAccount && { singleAccount }) },
     supportedResources: [],
