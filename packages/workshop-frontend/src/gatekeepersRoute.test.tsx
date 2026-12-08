@@ -135,6 +135,7 @@ describe('ambient gatekeepers with resources', () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
     state.api = {
       listAddableGatekeepers: async () => addable,
+      listPinnedConnections: async () => [],
       listGatekeeperVendors: async () => [ambient],
       subscribeConnectedAccounts: (subscriber: Parameters<AuthenticatedApi['subscribeConnectedAccounts']>[0]) => {
         if (connected) subscriber.add(1, { displayName: 'Linux Container', avatar: { url: 'https://example.com/avatar.png' } }, ambient.description, [], true, ambient.id)
@@ -202,6 +203,7 @@ describe('reconnecting and expanding existing connections', () => {
     const completeConnectHandoff = vi.fn<(ticket: string, nonce: string) => Promise<void>>(async () => {})
     const api = {
       listAddableGatekeepers: async () => [],
+      listPinnedConnections: async () => [],
       listGatekeeperVendors: async () => [google, notion],
       subscribeConnectedAccounts: (subscriber: Parameters<AuthenticatedApi['subscribeConnectedAccounts']>[0]) => {
         liveSubscriber = subscriber
@@ -296,6 +298,7 @@ describe('reconnecting and expanding existing connections', () => {
     const ensureAccountResources = vi.fn<(accountId: number, ids: string[]) => Promise<ConnectFlowStart | null>>(async () => null)
     const api = {
       listAddableGatekeepers: async () => [],
+      listPinnedConnections: async () => [],
       listGatekeeperVendors: async () => [cloudflare],
       subscribeConnectedAccounts: (subscriber: ConnectedAccountsSubscriber) => {
         subscriber.add(
@@ -370,6 +373,7 @@ describe('reconnecting and expanding existing connections', () => {
       }))
     const api = {
       listAddableGatekeepers: async () => [],
+      listPinnedConnections: async () => [],
       listGatekeeperVendors: async () => [google, notion],
       subscribeConnectedAccounts: (subscriber: ConnectedAccountsSubscriber) => {
         subscriber.add(1, { displayName: 'alice@work.com', avatar: { url: '' } }, google.description, [], false, google.id)
