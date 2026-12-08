@@ -1,4 +1,4 @@
-import { ADMIN_ACCESS_ERROR_CODES, AdminApi, AdminAuditPage, AdminAuditQuery, AdminAuditStats, AdminAuditStatsQuery, AdminFormat, AdminFormatPatch, AdminInspectOptions, AdminModel, AdminResourceVendor, AdminSettingChange, AdminSettingMethod, AdminSettingsView, AdminUserPage, AdminUserQuery, AdminUserView, AdminVia, AdminWorkspaceAccess, AdminWorkspacePage, AdminWorkspaceQuery, AdminWorkspaceView, AiModelConfig, AiModelProvider, AmbientGatekeeperMode, BannerColor, BlueprintPublicInfo, DeploymentUpdateStatus, GatewayModel, GatewayModelLevelTest, GatewayModelMode, GatewayModelSettings, GatewayModelTest, MAX_ADMIN_AUDIT_RETENTION_DAYS, MAX_ANNOUNCEMENT_LENGTH, MAX_INSTANCE_INSTRUCTIONS_LENGTH, MAX_SITE_NAME_LENGTH, MAX_UPDATE_CHECK_INTERVAL_MINUTES, MAX_UPDATE_HOURS, ReasoningLevel, SUGGESTED_MODELS, createAdminAccessError, getAdminAccessErrorCode, isAdminWorkspaceAccess, isAmbientGatekeeperMode, isBannerColor, isHexColor } from '@gadgets/workshop-shared/api';
+import { ADMIN_ACCESS_ERROR_CODES, ADMIN_CONNECTION_ID, UNRESOLVED_GATEKEEPER_TARGET, AdminApi, AdminAuditPage, AdminAuditQuery, AdminAuditStats, AdminAuditStatsQuery, AdminFormat, AdminFormatPatch, AdminInspectOptions, AdminModel, AdminResourceVendor, AdminSettingChange, AdminSettingMethod, AdminSettingsView, AdminUserPage, AdminUserQuery, AdminUserView, AdminVia, AdminWorkspaceAccess, AdminWorkspacePage, AdminWorkspaceQuery, AdminWorkspaceView, AdminWriteAction, AdminWriteArgs, AiModelConfig, AiModelProvider, AmbientGatekeeperMode, BannerColor, BlueprintPublicInfo, DeploymentUpdateStatus, GatewayModel, GatewayModelLevelTest, GatewayModelMode, GatewayModelSettings, GatewayModelTest, MAX_ADMIN_AUDIT_RETENTION_DAYS, MAX_ANNOUNCEMENT_LENGTH, MAX_INSTANCE_INSTRUCTIONS_LENGTH, MAX_SITE_NAME_LENGTH, MAX_UPDATE_CHECK_INTERVAL_MINUTES, MAX_UPDATE_HOURS, ReasoningLevel, SUGGESTED_MODELS, createAdminAccessError, getAdminAccessErrorCode, isAdminWorkspaceAccess, isAmbientGatekeeperMode, isBannerColor, isHexColor } from '@gadgets/workshop-shared/api';
 import { GatekeeperVendor, getResourceTypeId, findResourceType } from '@gadgets/workshop-shared/gatekeeper';
 import { DurableObject } from 'cloudflare:workers';
 import { RpcTarget, type RpcStub } from 'capnweb';
@@ -6,7 +6,7 @@ import { validateRpc } from 'capnweb-validate';
 import { createWorkshopLogger } from "./observability";
 import { sanitizeBlueprintOutput } from './blueprint-archive.js';
 import { ADMIN_CONFIG_KEY, FEATURED_BLUEPRINTS_KEY, isReservedBlueprintKey, parseBlueprintKvRecord, readBlueprintKvRecord, serializeFeaturedBlueprints } from './storage-schema/blueprints-kv.js';
-import { MAX_AGENT_HINT, MAX_ALLOWED_MODELS, adminConfigSeed, assertPermutation, changesModelSettings, defaultOutputFormatId, diffAdminConfig, effectiveAdminConfig, isAllowedModelName, isUpdateCheckInterval, isUpdateHours, listPromotedFormats, parseRestrictedWebFetchHosts, reorderFormats, sanitizeAddedModel, sanitizeModelSettings, sanitizeOutputOverrides, serializeAdminConfig, isResourceDisabled, unresolvedResourceRestrictions } from './admin-config.js';
+import { MAX_AGENT_HINT, MAX_ALLOWED_MODELS, adminConfigSeed, assertPermutation, changesModelSettings, defaultOutputFormatId, diffAdminConfig, effectiveAdminConfig, isAllowedModelName, isUpdateCheckInterval, isUpdateHours, listPromotedFormats, parseRestrictedWebFetchHosts, reorderFormats, sanitizeAddedModel, sanitizeModelSettings, sanitizeOutputOverrides, serializeAdminConfig, isResourceDisabled, unresolvedResourceRestrictions, adminConnectionEnabled } from './admin-config.js';
 import { makeAdminSettingsStorage, type AdminConfig, type AdminSettingsStorage, type FormatCuration } from './storage-schema/admin-settings-storage.js';
 import { getModelTokenLimits } from './agent-compaction.js';
 import { AUTO_ROUTER_PROVIDER_NAMES, AiGatewayConfig, GatewayModels, assertGatewayProvider, gatewayModelConfig, gatewayRunConfig, getAiGatewayConfig, isCatalogModel } from './ai-gateway.js';
@@ -19,7 +19,7 @@ import { UserDurableObject } from './user.js';
 import type { UserDirectoryDurableObject } from './user-directory.js';
 import type { AdminAuditDurableObject } from './admin-audit.js';
 import type { OverseerDurableObject } from './overseer.js';
-import { type AdminSettingActor, type AdminViewTerms, adminAccessPolicy, adminAuditStatsDays, adminListLimit, adminSettingChange, adminViewLifetimeMs, lowerAdminWorkspaceAccess, maxAdminWorkspaceAccess, minAdminAuditRetentionDays, validateAdminAccessReason } from './admin-access.js';
+import { type AdminSettingActor, type AdminViewTerms, adminAccessPolicy, adminAuditStatsDays, adminListLimit, adminSettingChange, adminViewLifetimeMs, adminWorkspaceWritesEnabled, lowerAdminWorkspaceAccess, maxAdminWorkspaceAccess, minAdminAuditRetentionDays, redactAdminAuditArgs, validateAdminAccessReason } from './admin-access.js';
 import { isDeploymentAdmin } from './auth/config.js';
 import { bundledBlueprintsManifestVersion, installBundledBlueprints } from './bundled-blueprints.js';
 import { BUNDLED_BLUEPRINTS } from './generated/bundled-blueprints.js';
@@ -1281,23 +1281,31 @@ export class AdminSettings extends DurableObject<Cloudflare.Env> {
     let vendors = (await Promise.all(promises)).filter((v): v is AdminResourceVendor => v !== null);
     // Show auto-provisioned ("ambient") gatekeepers first; preserve the existing order otherwise.
     vendors.sort((a, b) => Number(b.autoProvisions) - Number(a.autoProvisions));
+    // The admin connection is no vendor's, but is turned off here as one is (see
+    // adminConnectionEnabled()). It has no resource types to toggle.
+    vendors.push({
+      vendorId: ADMIN_CONNECTION_ID, displayName: "Deployment admin (read-only Admin API)",
+      autoProvisions: false, enabled: adminConnectionEnabled(config), resources: [],
+    });
     return vendors;
   }
 }
 
 // Capability for managing and investigating the deployment, obtained via
 // AuthenticatedApi.getAdminApi() (which is null for non-admins). The admin access check happens
-// once, when the capability is minted in server.ts, so its methods don't re-check, with one
-// exception: inspectWorkspace() and inspectUser() re-check, as openForAdmin() and every call on
-// the view either mints do, since a view is the one thing an admin holds that reads users' data.
+// once, when the capability is minted in server.ts, so its methods don't re-check, with two
+// exceptions. inspectWorkspace() and inspectUser() re-check, as openForAdmin() and every call on
+// the view either mints do, since a view is what an admin holds that reads users' data.
+// writeWorkspace() re-checks admin status and the environment's switch (ADMIN_WORKSPACE_WRITES),
+// and the workspace checks both again in its own environment.
 // Setting by setting, this is a thin validation+forwarding facade over the AdminSettings DO —
 // fully user-independent — so a disabled gatekeeper/resource can't be re-enabled via a crafted
 // request, and the client never receives a stub to the DO's internal methods. Every setter's
 // change is recorded in the deployment's audit log before it takes effect (see
 // #mutateAdminConfig()). Covers branding, agent instructions, signups, gatekeeper
 // connector/resource availability, AI Gateway models, whether an update is available, the user and
-// workspace directory, and admin access to workspaces and to users' accounts; authentication
-// config stays env-var driven.
+// workspace directory, admin access to workspaces and to users' accounts, and admin writes to
+// workspaces; authentication config stays env-var driven.
 @validateRpc()
 export class AdminApiImpl extends RpcTarget implements AdminApi {
   private admin: DurableObjectStub<AdminSettings>;
@@ -1314,8 +1322,8 @@ export class AdminApiImpl extends RpcTarget implements AdminApi {
    * AdminAudit, Overseer and User namespaces through `ctx.exports`, and reads ADMINS and the admin
    * access bounds from `env`.
    */
-  constructor(ctx: ExecutionContext, private env: Cloudflare.Env, private adminUserId: string,
-              private via: AdminVia) {
+  constructor(ctx: Pick<ExecutionContext, "exports">, private env: Cloudflare.Env,
+              private adminUserId: string, private via: AdminVia) {
     super();
     this.admin = ctx.exports.AdminSettings.getByName("");
     this.directories = ctx.exports.UserDirectoryDurableObject;
@@ -1576,11 +1584,16 @@ export class AdminApiImpl extends RpcTarget implements AdminApi {
       // Appended without a retention, as a view's records are: the directory read awaits, and a
       // retention an admin raised meanwhile must not be pruned to the one read above.
       let listing = await this.#directoryListing(id.toString());
+      // An agent's id the directory does not list is named by no one (see
+      // UNRESOLVED_GATEKEEPER_TARGET).
+      let unresolved = this.via === "gatekeeper" && listing.ownerId === "";
       await this.audits.getByName("").append({
         kind: "workspace", at: new Date(), admin: this.adminUserId, sessionId: this.#sessionId,
-        via: this.via, workspaceId: id.toString(), workspaceOwner: listing.ownerId,
+        via: this.via, workspaceOwner: listing.ownerId,
+        workspaceId: unresolved ? UNRESOLVED_GATEKEEPER_TARGET : id.toString(),
         workspaceTitle: listing.title, method: "inspectWorkspace",
-        args: { expiresAt: expiresAt.toISOString() }, reason: trimmedReason, access: "off",
+        args: redactAdminAuditArgs({ expiresAt: expiresAt.toISOString() }, this.via),
+        reason: trimmedReason, access: "off",
         refused: ADMIN_ACCESS_ERROR_CODES.accessOff,
       });
       throw createAdminAccessError(ADMIN_ACCESS_ERROR_CODES.accessOff);
@@ -1591,23 +1604,28 @@ export class AdminApiImpl extends RpcTarget implements AdminApi {
     return this.#openForAdmin(id, trimmedReason, { via: this.via, expiresAt });
   }
 
-  // Mint the view. A workspace that turns out not to exist leaves the directory, which lists it
-  // only until something finds it gone.
+  // Mint the view. A workspace that turns out not to exist leaves the directory (see
+  // #dropIfMissing()).
   async #openForAdmin(id: DurableObjectId, reason: string, terms: AdminViewTerms) {
     try {
       return await this.overseers.get(id).openForAdmin(
           this.adminUserId, reason, this.#sessionId, terms);
     } catch (error) {
-      if (getAdminAccessErrorCode(error) === ADMIN_ACCESS_ERROR_CODES.workspaceNotFound) {
-        try {
-          await this.directories.getByName("").removeWorkspace(id.toString());
-        } catch (removal) {
-          logger.warn("failed to drop a missing workspace from the directory", {
-            event: "admin.directory.heal.failed", error: removal,
-          });
-        }
-      }
+      await this.#dropIfMissing(id, error);
       throw error;
+    }
+  }
+
+  // Drops the workspace `id` from the directory when `error` is its refusal `workspaceNotFound`:
+  // the directory lists a workspace only until something finds it gone.
+  async #dropIfMissing(id: DurableObjectId, error: unknown): Promise<void> {
+    if (getAdminAccessErrorCode(error) !== ADMIN_ACCESS_ERROR_CODES.workspaceNotFound) return;
+    try {
+      await this.directories.getByName("").removeWorkspace(id.toString());
+    } catch (removal) {
+      logger.warn("failed to drop a missing workspace from the directory", {
+        event: "admin.directory.heal.failed", error: removal,
+      });
     }
   }
 
@@ -1633,12 +1651,15 @@ export class AdminApiImpl extends RpcTarget implements AdminApi {
           if (userId === "") throw createAdminAccessError(ADMIN_ACCESS_ERROR_CODES.userNotFound);
         });
     if (access === "off") {
-      // Refused before the account is reached, so the record names the id as the admin gave it.
-      // Appended without a retention, as a view's records are.
+      // Refused before the account is reached, so the record names the id as the admin gave it,
+      // unless an agent gave it (see UNRESOLVED_GATEKEEPER_TARGET). Appended without a
+      // retention, as a view's records are.
       await this.audits.getByName("").append({
         kind: "user", at: new Date(), admin: this.adminUserId, sessionId: this.#sessionId,
-        via: this.via, userId, method: "inspectUser",
-        args: { expiresAt: expiresAt.toISOString() }, reason: trimmedReason, access: "off",
+        via: this.via, method: "inspectUser",
+        userId: this.via === "gatekeeper" ? UNRESOLVED_GATEKEEPER_TARGET : userId,
+        args: redactAdminAuditArgs({ expiresAt: expiresAt.toISOString() }, this.via),
+        reason: trimmedReason, access: "off",
         refused: ADMIN_ACCESS_ERROR_CODES.accessOff,
       });
       throw createAdminAccessError(ADMIN_ACCESS_ERROR_CODES.accessOff);
@@ -1678,5 +1699,35 @@ export class AdminApiImpl extends RpcTarget implements AdminApi {
 
   setAdminAuditRetentionDays(days: number): Promise<void> {
     return this.admin.setAdminAuditRetentionDays(days, this.#actor("setAdminAuditRetentionDays"));
+  }
+
+  /** The one caller of OverseerDurableObject.applyAdminWrite(), which validates the call, checks
+   * the admin and the switch again in its own environment, and records the write before it runs. */
+  async writeWorkspace(workspaceId: string, action: AdminWriteAction, args: AdminWriteArgs,
+                       reason: string): Promise<void> {
+    if (!isDeploymentAdmin(this.env, this.adminUserId)) {
+      throw createAdminAccessError(ADMIN_ACCESS_ERROR_CODES.notAdmin);
+    }
+    if (!adminWorkspaceWritesEnabled(this.env)) {
+      throw createAdminAccessError(ADMIN_ACCESS_ERROR_CODES.writesOff);
+    }
+    let id: DurableObjectId;
+    try {
+      id = this.overseers.idFromString(workspaceId);
+    } catch {
+      throw createAdminAccessError(ADMIN_ACCESS_ERROR_CODES.workspaceNotFound);
+    }
+    try {
+      await this.overseers.get(id).applyAdminWrite({
+        action, args, reason, admin: this.adminUserId, sessionId: this.#sessionId, via: this.via,
+      });
+    } catch (error) {
+      await this.#dropIfMissing(id, error);
+      // Never the reason or the arguments.
+      logger.warn("an admin write failed", {
+        event: "admin.write.failed", operation: action, error,
+      });
+      throw error;
+    }
   }
 }

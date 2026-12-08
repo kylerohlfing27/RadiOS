@@ -55,10 +55,11 @@ describe("NON_ADMIN_MODELS", () => {
       await expect(user.setPreferredModel(OTHER)).rejects.toThrow(`No such model: ${OTHER}`);
     }));
 
-  it("moves an existing chat and a stale choice onto an allowed model", () =>
+  it("refuses an existing chat's model it no longer offers, and offers the allowed one to switch to", () =>
     asUser(MEMBER, JSON.stringify([ALLOWED]), async user => {
-      expect((await user.getExternalMessageChatContext(OTHER)).aiModel?.profile.id).toBe(ALLOWED);
-      expect((await user.getExternalMessageChatContext(null)).aiModel?.profile.id).toBe(ALLOWED);
+      // A chat begun on OTHER keeps naming it; its next turn is refused until the user switches.
+      await expect(user.getChatContext(OTHER)).rejects.toThrow(/Switch this chat to a model you can use/);
+      expect((await user.listModels())[0]?.id).toBe(ALLOWED);
     }));
 
   it("keeps quick tasks off a chosen model the user may not run", () =>

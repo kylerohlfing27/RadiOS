@@ -502,6 +502,8 @@ test("search finds the commands for agents' everyday tasks in the API's own word
     ["observer verification", openWorkspace, 4],
     ["choose accounts to observe a shared workspace", openWorkspace, 3],
     ["share key", openWorkspace, 3],
+    // An admin's write to a workspace.
+    ["write to a workspace", / write-workspace </, 1],
   ];
   for (const [task, wanted, top] of cases) {
     const rank = rankOf(realTable, task, wanted);
@@ -515,12 +517,13 @@ test("search finds the commands for agents' everyday tasks in the API's own word
 test("search finds the commands for gadget-worded tasks, by what the API says of gadgets", () => {
   // A workspace holds the user's gadgets, a gadget is one workpiece of it: listing them is the
   // workspace's workpiece list, found by default beside the workspaces it is read on, and deleting
-  // one is removing that workpiece, not deleting the whole workspace.
+  // one is removing that workpiece, not deleting the whole workspace. Listing what else names its
+  // gadgets (hooks, blueprints, agent spawners) may rank beside it.
   const workpieces = /^cf-os api open-workspace <id> subscribe-to-workpieces$/;
   const cases: [string, RegExp, number][] = [
     ["list my gadgets", /^cf-os api list-workspaces$/, 1],
-    ["list my gadgets", workpieces, 5],
-    ["list gadgets", workpieces, 5],
+    ["list my gadgets", workpieces, 6],
+    ["list gadgets", workpieces, 6],
     ["list the gadgets in a workspace", workpieces, 5],
     ["gadget id", workpieces, 2],
     ["delete gadget", /^cf-os api open-workspace <id> get-gadget <id> remove$/, 1],

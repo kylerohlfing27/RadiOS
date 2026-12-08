@@ -88,8 +88,8 @@ import {
   AiToolCall,
   SlashCommandId,
   SlashCommandRequest,
-  ChatAttachmentHandle,
   ChatCodeBase,
+  ChatMessageOptions,
   WorkpieceId,
   BlueprintMerge,
   BlueprintOutput,
@@ -117,6 +117,7 @@ import { PENDING_CHECKING_COPY, PENDING_ERROR_COPY } from "./Activity";
 import { WorkshopButton, WorkshopIconButton, WorkshopInput } from "./components/WorkshopControls";
 import { WebFetchRequestCard } from "./features/web-fetch/WebFetchRequestCard";
 import { PendingChangesTray } from "./features/approvals/PendingChangesTray";
+import { previewKey, previewOf, type ConnectionPreview } from "./features/connection-preview/connectionPreview";
 import {
   chatRequestIds, pendingChangeGroups, type PendingChange,
 } from "./features/approvals/pendingChangeGroups";
@@ -145,7 +146,10 @@ import { formatFullTimestamp } from "./utils/formatTimestamp";
 import { copyToClipboard } from "./clipboard";
 import { isImeComposing } from "./keyboardEvent";
 import { ChatAttachmentGrid } from "./features/chat/attachments/ChatAttachmentGrid";
+import { readChatAttachment } from "./features/chat/attachments/readChatAttachment";
 import { ChatComposer } from "./features/chat/composer/ChatComposer";
+import { FocusChip } from "./features/gadget-focus/FocusChip";
+import { focusForChat, type PaneFocus, type TitledFocus } from "./features/gadget-focus/paneFocus";
 import { composerDraftStorageKey } from "./features/chat/composer/draft/composerDraft";
 import {
   findUnresolvedConflicts, listConflictedFiles, type UnresolvedConflict,
@@ -1187,6 +1191,18 @@ function FormatMention({ format }: { format: MessageFormatRef }) {
       <Icon size={13} className={styles.formatMentionIcon} />
       {format.noun}
     </span>
+  );
+}
+
+// What a sent message told the agent the user was focused on, under its bubble.
+function MessageFocusChip({ focus, onOpenFocus }: {
+  focus: TitledFocus;
+  onOpenFocus: (focus: TitledFocus) => void;
+}) {
+  return (
+    <div className="mt-1 flex max-w-[min(680px,78%)] justify-end">
+      <FocusChip focus={focus} onOpen={() => onOpenFocus(focus)} />
+    </div>
   );
 }
 
@@ -2399,6 +2415,9 @@ interface ChatInterfaceProps {
   // True once the workspace has read restricted data (WorkspaceMetadata.containsRestrictedData).
   // Latched actions are never auto-approved, so the always-approve affordance is hidden.
   restricted?: boolean;
+  // Whether the user owns the workspace: only an owner who is a deployment admin is offered the
+  // admin connection.
+  ownsWorkspace?: boolean;
   selectedChatId: number | null;
   // The chat whose code the host's code view shows, when that isn't the selected chat: the
   // Workshop shows a spawned agent's chat over the chat the user works in, whose code it keeps
@@ -2442,6 +2461,8 @@ interface ChatInterfaceProps {
   autoApproval?: AutoApprovalChannel;
   // Opens the Activity pane, which is where a standing auto-approval rule is turned off again.
   onViewActivity?: (view: ActivityView) => void;
+  // The previews offered of what has changes waiting, and what opens one beside the chat.
+  connectionPreviews?: { offered: readonly ConnectionPreview[]; onOpen: (preview: ConnectionPreview) => void };
   sidebarMode?: boolean;
   sidebarWidth?: number;
   onSidebarResize?: (width: number) => void;
@@ -2454,6 +2475,12 @@ interface ChatInterfaceProps {
   constrainChatWidth?: boolean;
   // Opens a workpiece the transcript offers (a created gadget's app, a created worktree's code).
   onOpenGadget: (workpieceId: WorkpieceId) => void;
+  // What the workspace pane is showing, which the composers offer to send as the message's focus.
+  paneFocus?: PaneFocus;
+  // The last focus offer either pane has made, shown or not, which a message sent turns down too.
+  latestFocusOffer?: number;
+  // Opens a sent message's focus: its gadget and, if it has one, the spot within it.
+  onOpenFocus: (focus: TitledFocus) => void;
 
   // The output format a workpiece was built as, so a created-app card can name and draw it as the
   // Document (or whatever) it is rather than a generic app.
@@ -2629,6 +2656,7 @@ function ChatInterface({
   workspaceId,
   overseer,
   restricted,
+  ownsWorkspace = false,
   selectedChatId,
   codeChatId: codeChatIdProp,
   returnChatId,
@@ -2648,6 +2676,7 @@ function ChatInterface({
   onAgentActiveChange,
   autoApproval,
   onViewActivity,
+  connectionPreviews,
   sidebarMode,
   sidebarWidth = 280,
   onSidebarResize,
@@ -2657,7 +2686,19 @@ function ChatInterface({
   constrainChatWidth,
   onOpenGadget,
   outputOfWorkpiece,
+  paneFocus,
+  latestFocusOffer,
+  onOpenFocus,
 }: ChatInterfaceProps) {
+  // The focus offer a sent message already had, with its chip or without. Kept here rather than in
+  // a composer, because a new chat's first message opens the chat, whose composer is another one.
+  // An earlier offer is spent with it: closing a preview shows the gadget's again.
+  const [usedFocusOffer, setUsedFocusOffer] = useState<number | null>(null);
+  const unusedPaneFocus = paneFocus && usedFocusOffer !== null && paneFocus.offerId <= usedFocusOffer
+    ? undefined : paneFocus;
+  // Offers only count up, and sends in two chats can finish out of order.
+  const onFocusOfferUsed = (offerId: number) =>
+    setUsedFocusOffer((used) => used !== null && used > offerId ? used : offerId);
   // Persistent cache that survives reconnects
   const toasts = useKumoToastManager();
   const { authenticatedApi, currentUser, isCurrentUserConfirmed } = useAuthenticatedApi();
@@ -4139,12 +4180,10 @@ function ChatInterface({
   const handleSend = async (
     messageText?: string | SlashCommandRequest,
     modelId?: string | null,
-    capsules?: CapsuleSpecifier[],
-    attachments?: ChatAttachmentHandle[],
-    formats?: MessageFormatRef[],
+    options?: ChatMessageOptions,
   ) => {
     const message = typeof messageText === "string" ? messageText.trim() : messageText ?? "";
-    if (!message && (!attachments || attachments.length === 0)) return;
+    if (!message && !options?.attachments?.length) return;
 
     // Use provided modelId or fall back to selectedModel
     const model = modelId !== undefined ? modelId : selectedModel;
@@ -4152,19 +4191,11 @@ function ChatInterface({
     try {
       if (selectedChatId === null) {
         // Create a new chat (with optional capsules).
-        const newChatId = await overseer.newChat(
-            message, model, capsules, attachments, formats);
+        const newChatId = await overseer.newChat(message, model, options);
         onNavigateToChatRef.current(newChatId);
       } else {
         // Send message to existing chat.
-        await overseer.sendChatMessage(
-          selectedChatId,
-          message,
-          model,
-          capsules || undefined,
-          attachments || undefined,
-          formats,
-        );
+        await overseer.sendChatMessage(selectedChatId, message, model, options);
       }
     } catch (err) {
       if (!logRpcFailure("Failed to send message:", err, { reportSite: "chat.send" })) {
@@ -4182,16 +4213,13 @@ function ChatInterface({
   const handleNewChatSend = async (
     messageText?: string | SlashCommandRequest,
     modelId?: string | null,
-    capsules?: CapsuleSpecifier[],
-    attachments?: ChatAttachmentHandle[],
-    formats?: MessageFormatRef[],
+    options?: ChatMessageOptions,
   ) => {
     const message = typeof messageText === "string" ? messageText.trim() : messageText ?? "";
-    if (!message && (!attachments || attachments.length === 0)) return;
+    if (!message && !options?.attachments?.length) return;
     const model = modelId !== undefined ? modelId : selectedModel;
     try {
-      const newChatId = await overseer.newChat(
-          message, model, capsules, attachments, formats);
+      const newChatId = await overseer.newChat(message, model, options);
       onNavigateToChatRef.current(newChatId);
     } catch (err) {
       if (!logRpcFailure("Failed to create new chat:", err, { reportSite: "chat.new" })) {
@@ -4715,6 +4743,12 @@ function ChatInterface({
       vendorBranding={vendorBranding}
       actions={trayActions}
       bulk={bulkResolve}
+      // Of the oldest request, which is the one approved first.
+      previewFor={group => {
+        const key = previewKey(previewOf(group.gatekeeperId, group.entries[0]));
+        const preview = connectionPreviews?.offered.find(offered => previewKey(offered) === key);
+        return preview && { title: preview.title, onOpen: () => connectionPreviews?.onOpen(preview) };
+      }}
     />
   );
 
@@ -5839,11 +5873,15 @@ function ChatInterface({
           {/* Attachments and pending resource operations belong to this workspace's composer. */}
           <ChatComposer
             key={workspaceId}
+            ownsWorkspace={ownsWorkspace}
             createCapsuleGatekeeper={(accountId, url) =>
               overseer.newGatekeeper(accountId, url)
             }
             getOverseer={getOverseer}
             onSend={handleNewChatSend}
+            focusOffer={focusForChat(unusedPaneFocus, null)}
+            onFocusOfferUsed={onFocusOfferUsed}
+            latestFocusOffer={latestFocusOffer}
             isAgentActive={false}
             models={availableModels}
             selectedModel={selectedModel === null ? null : { id: selectedModel }}
@@ -6348,8 +6386,8 @@ function ChatInterface({
                               {msg.attachments && msg.attachments.length > 0 && (
                                 <ChatAttachmentGrid
                                   attachments={msg.attachments}
-                                  loadContent={(attachment) =>
-                                    overseer.getChatAttachmentContent(msg.chatId, attachment.id)}
+                                  loadContent={(attachment, signal, limit) =>
+                                    readChatAttachment(overseer, msg.chatId, attachment, signal, limit)}
                                 />
                               )}
                               {/* A message that is only attachments has no bubble. */}
@@ -6377,6 +6415,9 @@ function ChatInterface({
                                     />
                                   )}
                                 </div>
+                              )}
+                              {msg.focus && (
+                                <MessageFocusChip focus={msg.focus} onOpenFocus={onOpenFocus} />
                               )}
                               {endsUserGroup && (
                                 <div className="mt-0.5 flex items-center justify-end gap-2 pr-1 text-[11px] leading-4 text-kumo-inactive opacity-100 transition-opacity duration-150 ease-out sm:opacity-0 sm:group-hover/message:opacity-100 sm:group-focus-within/message:opacity-100">
@@ -6657,7 +6698,8 @@ function ChatInterface({
                                       </button>
                                     </Tooltip>
                                   )}
-                                  {isLast && msg.code !== "usage_limit" && (
+                                  {/* A retry can't run while the workspace's storage is full. */}
+                                  {isLast && msg.code !== "usage_limit" && msg.code !== "storage_full" && (
                                     <Tooltip content={msg.code === "stopped" ? "Continue where the agent stopped." : "Retry the last action."} asChild>
                                       <button
                                         type="button"
@@ -6906,6 +6948,9 @@ function ChatInterface({
                           <div className={`${userBubbleClassName} opacity-60`}>
                             <MarkdownMessage message={steer.text} preserveLineBreaks />
                           </div>
+                          {steer.focus && (
+                            <MessageFocusChip focus={steer.focus} onOpenFocus={onOpenFocus} />
+                          )}
                           {next?.author.id !== steer.author.id && (
                             <div className="mt-1 flex items-center justify-end gap-2 pr-1 text-[11px] leading-4 text-kumo-inactive">
                               {!(hideOwnUserName && steer.author.id === currentUser?.id) && (
@@ -6927,12 +6972,16 @@ function ChatInterface({
                   {/* Remount all transient composer state when the conversation changes. */}
                   <ChatComposer
                     key={`${workspaceId}:${selectedChatId}`}
+                    ownsWorkspace={ownsWorkspace}
                     chatKey={selectedChatId}
                     createCapsuleGatekeeper={(accountId, url) =>
                       overseer.newGatekeeper(accountId, url)
                     }
                     getOverseer={getOverseer}
                     onSend={handleSend}
+                    focusOffer={focusForChat(unusedPaneFocus, selectedChatId)}
+                    onFocusOfferUsed={onFocusOfferUsed}
+                    latestFocusOffer={latestFocusOffer}
                     isAgentActive={isAgentActive}
                     models={availableModels}
                     selectedModel={selectedModel === null ? null : {
@@ -7006,7 +7055,7 @@ function ChatInterface({
         }}
       >
         <Dialog
-          className="!z-[1000] !w-[min(440px,calc(100vw-32px))] overflow-hidden bg-kumo-base p-0 !top-[20%] !-translate-y-0"
+          className="!z-[1000] p-0 sm:w-[440px]"
           size="sm"
         >
           <div className="flex items-start justify-between gap-4 border-b border-kumo-line px-5 py-4">
@@ -7035,7 +7084,7 @@ function ChatInterface({
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-kumo-line bg-kumo-base px-5 py-3">
+          <div className="flex items-center justify-end gap-2 border-t border-kumo-line px-5 py-3">
             <Dialog.Close
               render={(props) => (
                 <WorkshopButton

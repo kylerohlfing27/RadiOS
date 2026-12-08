@@ -10,6 +10,7 @@ import {
 } from "../../src/calendar-api";
 import {
   BigQueryConfiguratorUI, CalendarConfiguratorUI, CreationLocationConfiguratorUI, DriveConfiguratorUI,
+  GoogleGroupConfiguratorUI,
 } from "../../src/google-configurators";
 import type { GoogleAccessToken } from "../../src/google-api";
 import { FOLDER_MIME_TYPE as FOLDER, SHORTCUT_MIME_TYPE as SHORTCUT } from "../../src/drive-api";
@@ -1142,7 +1143,7 @@ describe("the Drive writes grant on a stored account", () => {
   it("is asked for again by every later consent once it was asked for, granted or not", async () => {
     // What a completed consent leaves when Drive's line was left unchecked.
     let declined = await storedAccount([FILE, DRIVE_WRITES_GRANT], resourceUrlPatternsToOAuthScopes([FILE]));
-    expect(await declined.account.getGrantedResourceUrlPatterns()).toEqual([FILE]);
+    expect(await declined.account.getGrantedResourceUrlPatterns()).not.toContain(DRIVE_WRITES_GRANT);
 
     // A widening for another resource asks for it too.
     let { url } = await declined.user.ensureResources([SHEETS]);
@@ -1156,6 +1157,14 @@ describe("the Drive writes grant on a stored account", () => {
     expect(await granted.account.getGrantedResourceUrlPatterns()).toContain(DRIVE_WRITES_GRANT);
     await granted.user.ensureResources([SHEETS]);
     expect(await requested(granted.account)).toContain(DRIVE_WRITES_GRANT);
+  });
+
+  it("lets the account create in a folder with no further consent", async () => {
+    let { user } = await storedAccount([GOOGLE_DRIVE_FOLDER_RESOURCE.urlPattern, DRIVE_WRITES_GRANT]);
+    expect(await user.ensureResources([CREATED_FILES_GRANT])).toEqual({});
+
+    let readOnly = await storedAccount([GOOGLE_DRIVE_FOLDER_RESOURCE.urlPattern]);
+    expect((await readOnly.user.ensureResources([CREATED_FILES_GRANT])).url).toBeDefined();
   });
 
   it("is asked for by the next consent of a Drive account that never asked for it", async () => {
@@ -1355,6 +1364,32 @@ describe("BigQuery picker", () => {
     refresh.resolve(token("fresh"));
   });
 
+  it("asks for a query project once the dry run's deadline passes, even while its answer is being read", async () => {
+    const deadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 10_000 ? deadline.signal : timeout(ms));
+    let answering = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const path = decodeURIComponent(new URL(String(input)).pathname.replace("/bigquery/v2", ""));
+      if (path === "/projects") return Response.json({ projects: [] });
+      if (path === "/projects/slow/datasets") return Response.json({ datasets: [] });
+      // The dry run's answer begins and then stalls. As a fetch's does, its body fails once the
+      // request's signal aborts.
+      const signal = init?.signal;
+      if (!signal) throw new Error("The dry run was sent with no signal.");
+      answering = true;
+      const body = new ReadableStream<Uint8Array>({
+        start: controller => signal.addEventListener("abort", () => controller.error(signal.reason), { once: true }),
+      });
+      return new Response(body, { headers: { "Content-Type": "application/json" } });
+    }));
+    const ui = new BigQueryConfiguratorUI(async () => token("t"));
+    const node = ui.getNode("project:slow");
+    await vi.waitFor(() => expect(answering).toBe(true));
+    deadline.abort(new DOMException("Timed out", "TimeoutError"));
+    expect(await node).toMatchObject({ id: "project:slow", runsQueries: false });
+  });
+
   it("fails a lookup when the project list fails, rather than calling what it names unseen, so it can be asked again", async () => {
     let lists = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
@@ -1391,5 +1426,149 @@ describe("BigQuery picker", () => {
     for (const prefix of ["th", "thei", "their"]) await ui.listNodes("bigquery", prefix, null);
     expect(calls.filter(path => path !== "/projects")).toEqual([]);
     expect((await ui.listNodes("bigquery", "theirs", null)).nodes[0]).toMatchObject({ id: "project:theirs" });
+  });
+});
+
+describe("Google Group check", () => {
+  const GROUP = "team@example.com";
+  const OWNER = "owner@example.com";
+
+  /** Cloud Identity and Gmail for one group whose newest mail is `mail`. */
+  function mockGroup(
+      { mail, membership, primary = GROUP }: {
+        mail: Array<Array<[string, string]>>; membership: "member" | "manager" | "none" | "hidden"; primary?: string;
+      }) {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      let url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+      if (url.href === "https://www.googleapis.com/oauth2/v3/userinfo") {
+        return Response.json({ sub: "owner-subject", email: OWNER, email_verified: true });
+      }
+      if (url.pathname === "/v1/groups:lookup") return Response.json({ name: "groups/0team" });
+      if (url.pathname === "/v1/groups/0team") {
+        return Response.json({
+          name: "groups/0team", groupKey: { id: primary },
+          labels: { "cloudidentity.googleapis.com/groups.discussion_forum": "" },
+          createTime: "2020-01-01T00:00:00Z",
+        });
+      }
+      if (url.pathname === "/v1/groups/0team/memberships:lookup") {
+        if (membership === "member" || membership === "manager") {
+          return Response.json({ name: "groups/0team/memberships/owner" });
+        }
+        let code = membership === "hidden" ? 403 : 404;
+        return Response.json({ error: { code, details: [{ reason: "PERMISSION_DENIED" }] } }, { status: code });
+      }
+      if (url.pathname === "/v1/groups/0team/memberships/owner") {
+        return Response.json({
+          name: "groups/0team/memberships/owner",
+          roles: [{ name: "MEMBER" }, ...(membership === "manager" ? [{ name: "MANAGER" }] : [])],
+        });
+      }
+      if (url.pathname === "/gmail/v1/users/me/messages") {
+        return Response.json({ messages: mail.map((_, n) => ({ id: `a${n}`, threadId: `f${n}` })) });
+      }
+      let message = /^\/gmail\/v1\/users\/me\/messages\/a(\d+)$/.exec(url.pathname);
+      if (message) {
+        return Response.json({
+          id: `a${message[1]}`, threadId: `f${message[1]}`, labelIds: ["INBOX"], internalDate: "1767225600000",
+          payload: { headers: mail[Number(message[1])].map(([name, value]) => ({ name, value })) },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+  }
+
+  const ui = () => new GoogleGroupConfiguratorUI(async () => token("access-token"), async () => true);
+  const check = (outsideSenders = false) => ui().checkGroup(GROUP, outsideSenders);
+  const authenticated: Array<[string, string]> = [
+    ["Authentication-Results", "mx.google.com; dmarc=pass (p=REJECT) header.from=example.com"],
+    ["From", "Bea <bea@example.com>"], ["To", GROUP], ["Subject", "Venue"],
+  ];
+  /** Authenticated, but from outside the group's domain and never delivered by the group. */
+  const outside: Array<[string, string]> = [
+    ["Authentication-Results", "mx.google.com; dmarc=pass (p=REJECT) header.from=example.org"],
+    ["From", "Dan <dan@example.org>"], ["To", GROUP], ["Subject", "Read this"],
+  ];
+  const forged: Array<[string, string]> = [["From", "Mallory <mallory@example.org>"], ["To", GROUP]];
+
+  it.for([
+    ["mail it can show", [authenticated], "ready"],
+    ["no mail yet", [], "empty"],
+    ["only mail Google doesn't vouch for", [forged], "unverified"],
+    ["only outside mail the group didn't deliver", [outside], "unverified"],
+  ] as const)("reports %s", async ([, mail, finding]) => {
+    mockGroup({ mail: mail.map(headers => [...headers]), membership: "member" });
+    await expect(check()).resolves.toEqual({ mail: finding, membership: "member" });
+  });
+
+  it("counts outside mail that names the group for a connection that takes any", async () => {
+    mockGroup({ mail: [outside], membership: "member" });
+    await expect(check(true)).resolves.toEqual({ mail: "ready", membership: "member" });
+    mockGroup({ mail: [forged], membership: "member" });
+    await expect(check(true)).resolves.toEqual({ mail: "unverified", membership: "member" });
+  });
+
+  it("says so when the group hides its members from the account, whatever its mail", async () => {
+    mockGroup({ mail: [authenticated], membership: "hidden" });
+    await expect(check()).resolves.toEqual({ mail: "ready", membership: "hidden" });
+  });
+
+  describe("listing", () => {
+    const FORUM = { "cloudidentity.googleapis.com/groups.discussion_forum": "" };
+
+    function mockGroups(groups: () => Response) {
+      let searches = 0;
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        let url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+        if (url.href === "https://www.googleapis.com/oauth2/v3/userinfo") {
+          return Response.json({ sub: "owner-subject", email: OWNER, email_verified: true });
+        }
+        if (url.pathname === "/v1/groups/-/memberships:searchDirectGroups") {
+          searches++;
+          return groups();
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+      return () => searches;
+    }
+
+    it("offers the account's groups by address, searched by name or address, from one lookup", async () => {
+      let searches = mockGroups(() => Response.json({ memberships: [
+        { group: "groups/0team", groupKey: { id: GROUP }, displayName: "Team", labels: FORUM },
+        { group: "groups/0ops", groupKey: { id: "ops@example.com" }, labels: FORUM },
+        { group: "groups/0acl", groupKey: { id: "acl@example.com" }, displayName: "Access only", labels: {} },
+      ] }));
+      let groups = ui();
+      await expect(groups.listGroups("")).resolves.toEqual([
+        { value: GROUP, title: "Team", subtitle: GROUP },
+        { value: "ops@example.com", title: "ops@example.com" },
+      ]);
+      await expect(groups.listGroups("OPS")).resolves.toEqual([{ value: "ops@example.com", title: "ops@example.com" }]);
+      expect(searches()).toBe(1);
+    });
+
+    it("says why when Google won't list them, and asks again next time", async () => {
+      let searches = mockGroups(() =>
+        Response.json({ error: { code: 403, details: [{ reason: "PERMISSION_DENIED" }] } }, { status: 403 }));
+      let groups = ui();
+      await expect(groups.listGroups("")).rejects.toThrow("Google won't let this account look up its groups.");
+      await expect(groups.listGroups("")).rejects.toThrow("Google won't let this account look up its groups.");
+      expect(searches()).toBe(2);
+    });
+  });
+
+  it("says a manager's own lookup can't speak for the group's other members", async () => {
+    mockGroup({ mail: [authenticated], membership: "manager" });
+    await expect(check()).resolves.toEqual({ mail: "ready", membership: "manager" });
+  });
+
+  it("answers an address that is another group's alias with the group's own", async () => {
+    mockGroup({ mail: [authenticated], membership: "member", primary: "crew@example.com" });
+    await expect(check()).resolves.toEqual({ aliasOf: "crew@example.com" });
+  });
+
+  it("says so when the account isn't in the group directly", async () => {
+    mockGroup({ mail: [authenticated], membership: "none" });
+    await expect(check()).resolves.toEqual({ mail: "ready", membership: "none" });
   });
 });

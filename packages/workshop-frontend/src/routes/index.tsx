@@ -12,8 +12,7 @@ import {
   Overseer,
   AiChatAuthorInfo,
   CapsuleSpecifier,
-  ChatAttachmentHandle,
-  MessageFormatRef,
+  ChatMessageOptions,
   PinnedConnection,
   SlashCommandRequest,
 } from "@gadgets/workshop-shared/api";
@@ -155,17 +154,15 @@ export function HomePageContent({ prompt }: HomeSearch) {
     async (
       message: string | SlashCommandRequest,
       modelId: string | null,
-      capsules?: CapsuleSpecifier[],
-      attachments?: ChatAttachmentHandle[],
-      formats?: MessageFormatRef[],
+      options: ChatMessageOptions,
     ) => {
       try {
         ensureProvisionalGadget();
         const overseer = provisionalOverseerRef.current!.stub;
-        const sent = await withPinnedConnections(overseer, message, capsules);
+        const sent = await withPinnedConnections(overseer, message, options.capsules);
         // Pipeline both independent calls in one batch, but settle both before releasing the stub.
         const [chat, {id}] = await Promise.all([
-          overseer.newChat(sent.message, modelId, sent.capsules, attachments, formats),
+          overseer.newChat(sent.message, modelId, { ...options, capsules: sent.capsules }),
           overseer.getMetadata(),
         ]);
         provisionalOverseerRef.current?.stub[Symbol.dispose]();
@@ -176,7 +173,7 @@ export function HomePageContent({ prompt }: HomeSearch) {
         const transient = logRpcFailure("Failed to create gadget:", err,
             { reportSite: "workspace.create" });
         // A retry reuses the provisional gadget while the draft contains gadget-scoped references.
-        if (!attachments?.length && !capsules?.length) {
+        if (!options.attachments?.length && !options.capsules?.length) {
           provisionalOverseerRef.current?.stub[Symbol.dispose]();
           provisionalOverseerRef.current = null;
         }
@@ -256,6 +253,8 @@ export function HomePageContent({ prompt }: HomeSearch) {
         <ChatComposer
           createCapsuleGatekeeper={createCapsuleGatekeeper}
           getOverseer={getOverseer}
+          // The Home composer creates a workspace of the user's own.
+          ownsWorkspace
           onSend={handleSend}
           isAgentActive={false}
           models={models}
