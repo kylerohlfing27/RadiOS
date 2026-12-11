@@ -1274,7 +1274,13 @@ export interface AuthenticatedApi extends RpcTarget {
    *
    * @reportsId workspace getMetadata().id
    */
-  newWorkspace(): Promise<RpcStub<Overseer>>;
+  newWorkspace(kind?: WorkspaceKind): Promise<RpcStub<Overseer>>;
+
+  /**
+   * File one of the user's workspaces as a chat or a workspace in their own list (see
+   * WorkspaceMetadata.kind). Seen by no one else.
+   */
+  setWorkspaceKind(workspaceId: string, kind: WorkspaceKind): Promise<void>;
 
   /**
    * List metadata about all the user's workspaces, which hold their gadgets. Used to display the
@@ -4358,6 +4364,12 @@ export function modelKind(provider: string, model: string): ModelKind {
  * Metadata about a workspace (one Overseer DO and everything in it). Includes everything needed
  * to render the workspace list on the front page.
  */
+/**
+ * How a user's list files a workspace (see WorkspaceMetadata.kind): a chat started from Home, or a
+ * workspace made or promoted as one.
+ */
+export type WorkspaceKind = "chat" | "workspace";
+
 export type WorkspaceMetadata = {
   /**
    * Unique ID for this workspace, used with `openWorkspace()`. This is a url-safe base64 value
@@ -4376,6 +4388,14 @@ export type WorkspaceMetadata = {
 
   /** Whether the user has pinned this workspace to the top of their list. */
   pinned?: boolean;
+
+  /**
+   * How the user's list files this workspace (RadiOS): `"chat"` for one started as a chat from
+   * Home, listed with their chats; `"workspace"` for one they made as or promoted to a workspace
+   * (see AuthenticatedApi.setWorkspaceKind). Always set in listings (`listWorkspaces()`,
+   * `subscribeToWorkspaces()`); the Overseer's metadata never sets it.
+   */
+  kind?: WorkspaceKind;
 
   /** Set while the user has muted this workspace's notifications. */
   notificationMute?: NotificationMute;

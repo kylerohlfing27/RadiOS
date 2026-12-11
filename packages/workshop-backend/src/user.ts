@@ -1,5 +1,5 @@
 import { RpcStub } from "capnweb";
-import type { BoundHookInfo, ChatReadState, ChatTimelineHead, OutputsSubscriber, OwnBlueprintsSubscriber, UnreadStateScope, UnreadStateSubscriber, UserPreferences, UserPreferencesSubscriber, UserPreferencesUpdate, UserUnreadState, UnreadThread, UserUnreadSummary, WorkpieceId, WorkspaceHooks, WorkspaceHooksSubscriber, WorkspaceSummary, WorkspaceSummarySubscriber, WorkspaceUnreadSummary, WorkspacesSubscriber } from "@gadgets/workshop-shared/api";
+import type { BoundHookInfo, WorkspaceKind, ChatReadState, ChatTimelineHead, OutputsSubscriber, OwnBlueprintsSubscriber, UnreadStateScope, UnreadStateSubscriber, UserPreferences, UserPreferencesSubscriber, UserPreferencesUpdate, UserUnreadState, UnreadThread, UserUnreadSummary, WorkpieceId, WorkspaceHooks, WorkspaceHooksSubscriber, WorkspaceSummary, WorkspaceSummarySubscriber, WorkspaceUnreadSummary, WorkspacesSubscriber } from "@gadgets/workshop-shared/api";
 import type { WorkspaceListing } from "./workspace-listing.js";
 import { ADMIN_ACCESS_ERROR_CODES, MAX_PREFERENCES_SIZE, RECENT_THREADS_LIMIT, blueprintScreenshotUrl, createAdminAccessError, type AdminUserView, type PinnedConnection } from "@gadgets/workshop-shared/api";
 import { adminOnlyGatekeepers, isDeploymentAdmin, nonAdminModels, singleAccountGatekeepers } from "./auth/config.js";
@@ -282,6 +282,21 @@ export type UserChatContext = {
 
 function isFullyCreated(g: GadgetRecord): g is GadgetRecord & {lastActive: Date} {
   return g.lastActive !== undefined;
+}
+
+/**
+ * The kind a workspace listed before kinds existed is filed as (see #fileUnfiledWorkspaces): a
+ * workspace when shared with the user, holding two or more of their chats, or titled other than its
+ * first chat (an auto-title copies the first chat's); otherwise a chat.
+ */
+export function legacyWorkspaceKind(
+    record: Pick<GadgetRecord, "owner" | "title">, chats: {chatId: number, title?: string}[]): WorkspaceKind {
+  if (record.owner) return "workspace";
+  if (chats.length >= 2) return "workspace";
+  let first = chats.find(chat => chat.chatId === 0) ?? chats[0];
+  let untitled = !record.title || record.title === "Untitled Workspace" || record.title === "Untitled Gadget";
+  if (!untitled && first?.title !== undefined && record.title !== first.title) return "workspace";
+  return "chat";
 }
 
 function workspaceListing(record: GadgetRecord): WorkspaceMetadataWithTimestamps | null {
@@ -1852,12 +1867,40 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
   }
 
   #listWorkspaces(): WorkspaceMetadataWithTimestamps[] {
+    this.#fileUnfiledWorkspaces();
     let result: WorkspaceMetadataWithTimestamps[] = [];
     for (let workspace of this.storage.gadgets.list()) {
       let listing = workspaceListing(workspace);
       if (listing) result.push(listing);
     }
     return result;
+  }
+
+  // RadiOS: give every listed workspace that has no WorkspaceMetadata.kind one, once, from what
+  // this account already holds, opening no workspace: one shared with the user, one with two or
+  // more chats, or one whose title is not its first chat's (renamed, or titled for its gadget) is
+  // a workspace; anything else, a chat. The kind is stored, so it changes after only by the user's
+  // choice (setWorkspaceKind) and not as chats come and go.
+  #fileUnfiledWorkspaces(): void {
+    let unfiled = Array.from(this.storage.gadgets.list()).filter(record =>
+      record.kind === undefined && isFullyCreated(record));
+    if (unfiled.length === 0) return;
+    let heads = new Map<string, {chatId: number, title?: string}[]>();
+    for (let cursor of this.#readCursors.values()) {
+      let chats = heads.get(cursor.workspaceId) ?? [];
+      chats.push({chatId: cursor.chatId, title: cursor.head?.chatTitle});
+      heads.set(cursor.workspaceId, chats);
+    }
+    for (let record of unfiled) {
+      this.storage.gadgets.put({...record, kind: legacyWorkspaceKind(record, heads.get(record.id) ?? [])});
+    }
+  }
+
+  async setWorkspaceKind(workspaceId: string, kind: WorkspaceKind): Promise<void> {
+    let record = this.storage.gadgets.get(workspaceId);
+    if (!record) throw new Error("No such workspace belonging to user.");
+    if (record.kind === kind) return;
+    this.storage.gadgets.put({...record, kind});
   }
 
   /** See `AuthenticatedApi.subscribeToWorkspaces()`. */
@@ -1890,9 +1933,9 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     return this.storage.gadgets.get(id) || null;
   }
 
-  async newWorkspace(id: string, title: string): Promise<void> {
+  async newWorkspace(id: string, title: string, kind?: WorkspaceKind): Promise<void> {
     let created = new Date();
-    this.storage.gadgets.put({id, title, created});
+    this.storage.gadgets.put({id, title, created, ...(kind && {kind})});
   }
 
   async setWorkspaceLastActive(id: string, time: Date, totalCost: number | undefined): Promise<void> {
