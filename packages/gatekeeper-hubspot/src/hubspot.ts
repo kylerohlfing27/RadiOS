@@ -443,8 +443,10 @@ export class McpGatekeeperImpl
     };
   }
 
-  // Who the connection is signed in as comes first: the types are what the agent reads when it
-  // describes the binding (the description's snippet is not shown to it).
+  /**
+   * The binding's types, led by who the connection is signed in as: the types are what the agent
+   * reads when it describes the binding (the description's snippet is not shown to it).
+   */
   async getTypeScriptTypes(): Promise<string> {
     const [tools, identity] = await Promise.all([this.tools(), this.#identity()]);
     return identityTypesComment(identity) + "\n" + generateSessionTypes({
