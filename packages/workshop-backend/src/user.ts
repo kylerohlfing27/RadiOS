@@ -1891,10 +1891,19 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       chats.push({chatId: cursor.chatId, title: cursor.head?.chatTitle});
       heads.set(cursor.workspaceId, chats);
     }
-    for (let record of unfiled) {
-      this.storage.gadgets.put({...record, kind: legacyWorkspaceKind(record, heads.get(record.id) ?? [])});
+    // Filing is part of listing: the listing it is for already carries the kinds, so subscribers are
+    // not told of it as a change.
+    this.#filingWorkspaceKinds = true;
+    try {
+      for (let record of unfiled) {
+        this.storage.gadgets.put({...record, kind: legacyWorkspaceKind(record, heads.get(record.id) ?? [])});
+      }
+    } finally {
+      this.#filingWorkspaceKinds = false;
     }
   }
+
+  #filingWorkspaceKinds = false;
 
   async setWorkspaceKind(workspaceId: string, kind: WorkspaceKind): Promise<void> {
     let record = this.storage.gadgets.get(workspaceId);
@@ -1911,7 +1920,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
   // Tell subscribers of a listing that changed, as listWorkspaces() lists it: a workspace still
   // provisional is not listed, so it is added once it is fully created.
   #workspaceListingChanged(old: GadgetRecord | undefined, listing: GadgetRecord | undefined): void {
-    if (!this.#workspacesSubscribers.size) return;
+    if (!this.#workspacesSubscribers.size || this.#filingWorkspaceKinds) return;
     let listed = listing ? workspaceListing(listing) : null;
     if (!listed && !(old && isFullyCreated(old))) return;
     let workspaceId = (listing ?? old)!.id;

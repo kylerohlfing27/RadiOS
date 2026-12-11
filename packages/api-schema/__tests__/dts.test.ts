@@ -1417,7 +1417,10 @@ export async function use(id: string): Promise<number> {
     });
     test("a method dropped from the root", () => {
       const newWorkspace = schema.services[ROOT]!.methods.find((m) => m.name === "newWorkspace")!;
-      expect(newWorkspace.params).toEqual([]);
+      // RadiOS: newWorkspace takes an optional kind (WorkspaceMetadata.kind).
+      expect(newWorkspace.params).toEqual([
+        { name: "kind", doc: "", optional: true, type: { kind: "ref", name: "WorkspaceKind" } },
+      ]);
       expect(newWorkspace.returns).toEqual({ kind: "stub", service: "Overseer" });
       const { target, diagnostics } = droppedRootMethod;
       expect(diagnostics.join("\n")).toMatch(new RegExp(`"${target}"[\\s\\S]*Missing_${ROOT}`));
