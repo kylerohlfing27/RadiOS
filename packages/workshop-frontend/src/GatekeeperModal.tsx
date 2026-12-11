@@ -265,7 +265,8 @@ export default function GatekeeperModal({
   const [searchText, setSearchText] = useState('')
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [creating, setCreating] = useState(false)
-  const [pinForNewChats, setPinForNewChats] = useState(false)
+  // RadiOS: checked by default; a pin attaches only to new chats that name its platform.
+  const [pinForNewChats, setPinForNewChats] = useState(true)
   // Set when the user leaves the pre-selected connection ("All connection types"), so the pre-seed
   // below doesn't select it again straight away. It still re-selects after the dialog itself clears
   // the selection, until the dialog closes.
@@ -437,7 +438,7 @@ export default function GatekeeperModal({
       // Reset the selection on close so reopening (e.g. for a different connection request) starts
       // clean and the pre-seed effect below can run again.
       setSelectedConnectionId(null)
-      setPinForNewChats(false)
+      setPinForNewChats(true)
       leftRequestRef.current = false
       updateConfiguratorFrameState(null)
       setConfiguratorLoading(false)
