@@ -21,7 +21,8 @@ same machinery as the generic MCP connector ([`gatekeeper-mcp`](../gatekeeper-mc
   makes for every new chat. For HubSpot writes, use the generic MCP connector, which queues every
   write for approval.
 
-- **Knows who is signed in.** A binding's description tells the agent which HubSpot user and owner
+- **Knows who is signed in.** A binding's TypeScript types, which the agent reads when it describes
+  the binding, start by telling it which HubSpot user and owner
   the connection acts as, read from HubSpot's `get_user_details` (kept on the account for a day, and
   dropped when the account reconnects), so "my meetings" or "my deals" filter by that owner. It
   also tells the agent never to infer the user from record attribution ("App … for User …"), which

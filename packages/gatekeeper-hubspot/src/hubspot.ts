@@ -64,7 +64,7 @@ import { assertOwnServerSubresources, serverSubresourceId } from "./server-subre
 import { HUBSPOT_ENDPOINT, HUBSPOT_RESOURCE } from "./resources.js";
 import { readOnlyScopeTools, TRUST } from "./read-only.js";
 import {
-  identityGuidance, parseUserDetails, USER_DETAILS_ARGS, USER_DETAILS_TOOL, type HubSpotIdentity,
+  identityTypesComment, parseUserDetails, USER_DETAILS_ARGS, USER_DETAILS_TOOL, type HubSpotIdentity,
 } from "./identity.js";
 
 // How long a looked-up identity is reused, and how long describe() waits to look one up.
@@ -431,28 +431,30 @@ export class McpGatekeeperImpl
   }
 
   async describe(): Promise<ResourceDescription> {
-    const [tools, identity] = await Promise.all([this.tools(), this.#identity()]);
+    const tools = await this.tools();
     const plural = tools.length === 1 ? "" : "s";
     return {
       url: this.resourceUrl,
       title: SERVER_NAME,
       snippet: `${tools.length} read-only HubSpot tool${plural}, called as the user who connected. ` +
-        "Nothing in HubSpot can be created, changed or deleted through this connection. " +
-        identityGuidance(identity),
+        "Nothing in HubSpot can be created, changed or deleted through this connection.",
       suggestedBindingName: "HUBSPOT",
       tsType: sessionTypeName(SERVER_ID, this.resourceUrl),
     };
   }
 
+  // Who the connection is signed in as comes first: the types are what the agent reads when it
+  // describes the binding (the description's snippet is not shown to it).
   async getTypeScriptTypes(): Promise<string> {
-    return generateSessionTypes({
+    const [tools, identity] = await Promise.all([this.tools(), this.#identity()]);
+    return identityTypesComment(identity) + "\n" + generateSessionTypes({
       baseTypes: MCP_BASE_TYPES,
       serverId: SERVER_ID,
       serverName: SERVER_NAME,
       endpoint: this.ctx.props.endpoint,
       discriminator: this.resourceUrl,
       trust: TRUST,
-      tools: await this.tools(),
+      tools,
     });
   }
 }

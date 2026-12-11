@@ -66,7 +66,27 @@ export function parseUserDetails(result: McpToolCallResult): HubSpotIdentity | n
 }
 
 /**
- * What the agent is told about who the connection acts as, for the binding's description: the user
+ * identityGuidance as a block of line comments, put first in the binding's TypeScript types: the part
+ * of a binding the agent reads when it describes one (see describeGatekeeper in the Workshop).
+ */
+export function identityTypesComment(identity: HubSpotIdentity | null): string {
+  const words = identityGuidance(identity).replace(/[\r\n\u2028\u2029]+/g, " ").split(" ");
+  const lines: string[] = [];
+  let line = "//";
+  for (const word of words) {
+    if (line.length + word.length + 1 > 100 && line !== "//") {
+      lines.push(line);
+      line = "//";
+    }
+    line += ` ${word}`;
+  }
+  lines.push(line);
+  return ["// ---------------------------------------------------------------------------",
+    "// Who this HubSpot connection is signed in as:", ...lines, ""].join("\n");
+}
+
+/**
+ * What the agent is told about who the connection acts as, for the binding's types: the user
  * and owner IDs to use for "me", or, when they couldn't be read, to ask get_user_details. Either way,
  * never to infer the user from record attribution.
  */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { identityGuidance, parseUserDetails } from "../src/identity.js";
+import { identityGuidance, identityTypesComment, parseUserDetails } from "../src/identity.js";
 
 const textResult = (body: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(body) }] });
 
@@ -35,5 +35,15 @@ describe("identityGuidance", () => {
     const text = identityGuidance(null);
     expect(text).toContain("call get_user_details");
     expect(text).toContain("Never infer who the user is");
+  });
+});
+
+describe("identityTypesComment", () => {
+  it("puts the guidance in line comments the agent reads with the binding's types", () => {
+    const comment = identityTypesComment({ ownerId: "222", name: "Kyle Rohlfing", email: "kyle@example.com" });
+    const lines = comment.trimEnd().split("\n");
+    expect(lines.every((line) => line.startsWith("//"))).toBe(true);
+    expect(lines.every((line) => line.length <= 110)).toBe(true);
+    expect(comment.replace(/\n\/\/ ?/g, " ")).toContain("HubSpot owner ID 222");
   });
 });
