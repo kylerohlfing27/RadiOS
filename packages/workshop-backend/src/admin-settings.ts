@@ -560,6 +560,7 @@ export class AdminSettings extends DurableObject<Cloudflare.Env> {
       signupsEnabled: config.signupsEnabled,
       userSearchEnabled: config.userSearchEnabled,
       snapshotSharingEnabled: config.snapshotSharingEnabled,
+      showThinkingByDefault: config.showThinkingByDefault,
       siteName: config.siteName,
       siteLogo: siteLogoImage(config.siteLogoConfigured),
       instanceInstructions: config.instanceInstructions,
@@ -1354,6 +1355,11 @@ export class AdminApiImpl extends RpcTarget implements AdminApi {
   async setSnapshotSharingEnabled(enabled: boolean): Promise<void> {
     await this.admin.updateAdminConfig(
         { snapshotSharingEnabled: enabled }, this.#actor("setSnapshotSharingEnabled"));
+  }
+
+  async setShowThinkingByDefault(show: boolean): Promise<void> {
+    await this.admin.updateAdminConfig(
+        { showThinkingByDefault: show }, this.#actor("setShowThinkingByDefault"));
   }
 
   async setSiteName(name: string): Promise<void> {

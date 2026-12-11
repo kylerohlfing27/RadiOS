@@ -1890,6 +1890,8 @@ export type AdminSettingsView = {
   userSearchEnabled: boolean;
   /** Whether gadgets may be shared to view only (see AdminApi.setSnapshotSharingEnabled). */
   snapshotSharingEnabled: boolean;
+  /** Whether chats show thinking text by default (see AdminApi.setShowThinkingByDefault). */
+  showThinkingByDefault: boolean;
   /**
    * How much of a workspace or of a user's account an admin may inspect (see
    * AdminApi.setAdminWorkspaceAccess): inspectWorkspace() and inspectUser() are refused while
@@ -2293,7 +2295,7 @@ export const ADMIN_SETTING_METHODS = [
   "setUpdateChecksEnabled", "setUpdateCheckIntervalMinutes", "setUpdateMinimumAgeHours",
   "setUpdateNoticeSnoozeHours", "setRestrictedWebFetchHosts", "setRestrictedWebFetchApprovals",
   "setAdminWorkspaceAccess", "setAdminAuditRetentionDays", "setGatewayProviderOrder",
-  "setGatewayModelOrder", "setSnapshotSharingEnabled",
+  "setGatewayModelOrder", "setSnapshotSharingEnabled", "setShowThinkingByDefault",
 ] as const satisfies readonly (keyof AdminApi)[];
 
 /** One of ADMIN_SETTING_METHODS. */
@@ -2611,6 +2613,12 @@ export interface AdminApi {
    * carries SNAPSHOT_SHARING_ERROR_CODES.disabled.
    */
   setSnapshotSharingEnabled(enabled: boolean): Promise<void>;
+
+  /**
+   * Set whether chats show the model's thinking text to users who have not chosen for themselves.
+   * Each user's own Show/Hide thinking choice in the chat box still applies over it.
+   */
+  setShowThinkingByDefault(show: boolean): Promise<void>;
 
   /**
    * Set the site name shown next to the top-bar logo. Pass "" to reset to DEFAULT_SITE_NAME.
@@ -3734,6 +3742,12 @@ export type ServerConfig = {
    * AdminApi.setSnapshotSharingEnabled). When false the share UI offers only live use.
    */
   snapshotSharingEnabled: boolean;
+
+  /**
+   * Whether chats show the model's thinking text to a user who has not chosen for themselves (see
+   * AdminApi.setShowThinkingByDefault).
+   */
+  showThinkingByDefault: boolean;
   /**
    * Whether the admin connection is on for this deployment (admin-configurable under
    * ADMIN_CONNECTION_ID, default true). When false none can be added, the ones workspaces hold

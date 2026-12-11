@@ -39,6 +39,11 @@ export type AdminConfig = {
    */
   snapshotSharingEnabled: boolean;
   /**
+   * Whether chats show the model's thinking text to a user who has not chosen for themselves
+   * (RadiOS). Each user's own Show/Hide thinking choice, kept in their browser, still wins.
+   */
+  showThinkingByDefault: boolean;
+  /**
    * Site name shown next to the top-bar logo, or "" to use DEFAULT_SITE_NAME. Resolve it for
    * display with `resolveSiteName()`.
    */
@@ -194,6 +199,8 @@ export const DEFAULT_ADMIN_CONFIG: AdminConfig = {
   signupsEnabled: true,
   userSearchEnabled: false,
   snapshotSharingEnabled: true,
+  // RadiOS: thinking stays hidden until an admin or the user turns it on.
+  showThinkingByDefault: false,
   siteName: "",
   siteLogoConfigured: false,
   instanceInstructions: "",

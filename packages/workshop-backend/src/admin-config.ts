@@ -409,6 +409,9 @@ export function normalizeAdminConfig(p: Partial<AdminConfig>): AdminConfig {
     snapshotSharingEnabled: typeof p.snapshotSharingEnabled === "boolean"
       ? p.snapshotSharingEnabled
       : DEFAULT_ADMIN_CONFIG.snapshotSharingEnabled,
+    showThinkingByDefault: typeof p.showThinkingByDefault === "boolean"
+      ? p.showThinkingByDefault
+      : DEFAULT_ADMIN_CONFIG.showThinkingByDefault,
     siteName: typeof p.siteName === "string" ? p.siteName : "",
     siteLogoConfigured: typeof p.siteLogoConfigured === "boolean" ? p.siteLogoConfigured : false,
     instanceInstructions: typeof p.instanceInstructions === "string" ? p.instanceInstructions : "",

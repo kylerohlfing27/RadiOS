@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, type ChangeEvent } from 'react'
 import { RpcStub } from 'capnweb'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Switch, Textarea, Input, Button, Tabs, Loader, useKumoToastManager } from '@cloudflare/kumo'
-import { Eye, Hexagon, MagnifyingGlass, ShieldWarning, UserPlus } from '@phosphor-icons/react'
+import { Brain, Eye, Hexagon, MagnifyingGlass, ShieldWarning, UserPlus } from '@phosphor-icons/react'
 import { useAuthenticatedApi } from './AuthContext'
 import { ADMIN_CONNECTION_ID, AdminApi, AdminFormat, AdminResourceVendor, AdminSettingsView, AmbientGatekeeperMode, DeploymentUpdateStatus, MAX_INSTANCE_INSTRUCTIONS_LENGTH, MAX_ANNOUNCEMENT_LENGTH, MAX_SITE_NAME_LENGTH, DEFAULT_SITE_NAME, BannerColor, BANNER_COLORS, DEFAULT_BANNER_COLOR } from '@gadgets/workshop-shared/api'
 import { useRefreshServerConfig } from './ServerConfigContext'
@@ -99,6 +99,8 @@ export default function AdminPage() {
   // Whether gadgets may be shared to view only, as static snapshots.
   const [snapshotSharingEnabled, setSnapshotSharingEnabled] = useState(true)
   const [savingSnapshotSharing, setSavingSnapshotSharing] = useState(false)
+  const [showThinkingByDefault, setShowThinkingByDefault] = useState(false)
+  const [savingShowThinking, setSavingShowThinking] = useState(false)
 
   // Gatekeeper resource config, and the set of resource keys ("vendorId\u0000urlPattern") busy toggling.
   const [resourceVendors, setResourceVendors] = useState<AdminResourceVendor[]>([])
@@ -148,6 +150,7 @@ export default function AdminPage() {
     setSignupsEnabled(view.signupsEnabled)
     setUserSearchEnabled(view.userSearchEnabled)
     setSnapshotSharingEnabled(view.snapshotSharingEnabled)
+    setShowThinkingByDefault(view.showThinkingByDefault)
     setSavedSiteName(view.siteName)
     setSiteNameDraft(view.siteName)
     setSiteLogoUrl(view.siteLogo?.url ?? null)
@@ -386,6 +389,21 @@ export default function AdminPage() {
       toasts.add({ title: message, variant: 'error' })
     } finally {
       setSavingUserSearch(false)
+    }
+  }
+
+  const handleShowThinkingToggle = async (show: boolean) => {
+    if (!admin) return
+    setSavingShowThinking(true)
+    setShowThinkingByDefault(show) // optimistic
+    try {
+      await admin.api.setShowThinkingByDefault(show)
+    } catch (err) {
+      setShowThinkingByDefault(!show) // revert
+      const message = err instanceof Error ? err.message : 'Update failed'
+      toasts.add({ title: message, variant: 'error' })
+    } finally {
+      setSavingShowThinking(false)
     }
   }
 
@@ -637,6 +655,28 @@ export default function AdminPage() {
                 checked={snapshotSharingEnabled}
                 disabled={savingSnapshotSharing}
                 onCheckedChange={handleSnapshotSharingToggle}
+              />
+            </div>
+          </div>
+
+          <div className="bg-kumo-elevated border border-kumo-line rounded-xl p-6">
+            <div className="flex items-center gap-4">
+              <div className="w-9 h-9 rounded-lg flex-shrink-0 flex items-center justify-center bg-kumo-tint">
+                <Brain size={18} className="text-kumo-subtle" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h2 className="text-lg font-semibold text-kumo-strong">Show thinking by default</h2>
+                <p className="text-sm text-kumo-subtle mt-0.5">
+                  Show the model&rsquo;s thinking text in chats for everyone who hasn&rsquo;t chosen for
+                  themselves. Each person can still turn it on or off with Show/Hide thinking in the
+                  chat box&rsquo;s &hellip; menu, and their own choice wins.
+                </p>
+              </div>
+              <Switch
+                aria-label="Show thinking by default"
+                checked={showThinkingByDefault}
+                disabled={savingShowThinking}
+                onCheckedChange={handleShowThinkingToggle}
               />
             </div>
           </div>

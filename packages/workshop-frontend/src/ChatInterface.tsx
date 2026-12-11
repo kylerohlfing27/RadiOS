@@ -1,4 +1,6 @@
 import { logRpcFailure, rpcFailureDescription } from "./rpcErrors";
+import { useServerConfig } from "./ServerConfigContext";
+import { getStoredShowThinkingTraces, persistShowThinkingTraces, resolveShowThinkingTraces } from "./features/chat/thinkingTraces";
 import { ChatNotificationsMenu } from "./features/notifications/ChatNotificationsMenu";
 import { unreadCountOf, useUnreadState } from "./features/notifications/UnreadStateBridge";
 import { UnreadBadge } from "./features/notifications/UnreadBadge";
@@ -361,26 +363,6 @@ type ChatChangeRowBuffer = {
   // timestamps on the wire; arrival time is close enough for display).
   lastUserEditAt: Date | null;
 };
-
-const SHOW_THINKING_TRACES_KEY = "showThinkingTraces";
-
-function getStoredShowThinkingTraces(): boolean {
-  try {
-    // Clean up the key this setting replaced.
-    window.localStorage.removeItem("expandReasoningByDefault");
-    return window.localStorage.getItem(SHOW_THINKING_TRACES_KEY) !== "false";
-  } catch {
-    return true;
-  }
-}
-
-function persistShowThinkingTraces(show: boolean): void {
-  try {
-    window.localStorage.setItem(SHOW_THINKING_TRACES_KEY, show ? "true" : "false");
-  } catch {
-    // private mode / sandboxed iframes
-  }
-}
 
 // Prune a chat's row buffer to the rows `keep` selects, replacing the array (a new identity
 // tells consumers to re-read from the start). Returns whether anything was dropped.
@@ -2800,9 +2782,12 @@ function ChatInterface({
   const [expandedToolCalls, setExpandedToolCalls] = useState<Set<string>>(
     new Set(),
   );
-  const [showThinkingTraces, setShowThinkingTraces] = useState(
+  const [thinkingTracesChoice, setThinkingTracesChoice] = useState<boolean | null>(
     () => getStoredShowThinkingTraces(),
   );
+  // Until the server config loads (or where none is provided), thinking shows as it always has.
+  const showThinkingTraces = resolveShowThinkingTraces(
+    thinkingTracesChoice, useServerConfig()?.showThinkingByDefault);
   const [expandedActions, setExpandedActions] = useState<Set<number>>(
     new Set(),
   );
@@ -4895,12 +4880,10 @@ function ChatInterface({
   }, []);
 
   const toggleShowThinkingTraces = useCallback(() => {
-    setShowThinkingTraces((prev) => {
-      const next = !prev;
-      persistShowThinkingTraces(next);
-      return next;
-    });
-  }, []);
+    const next = !showThinkingTraces;
+    persistShowThinkingTraces(next);
+    setThinkingTracesChoice(next);
+  }, [showThinkingTraces]);
 
   // Toggle action description expansion
   const toggleActionExpansion = (actionId: number) => {

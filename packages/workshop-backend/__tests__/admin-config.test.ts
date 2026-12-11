@@ -43,6 +43,17 @@ describe("parseAdminConfig", () => {
         .toBe(false);
   });
 
+  it("hides thinking by default unless an admin stored it as on, on configs stored before it too", () => {
+    expect(parseAdminConfig(null).showThinkingByDefault).toBe(false);
+    for (let stored of ['{"signupsEnabled":false}', '{"showThinkingByDefault":null}',
+        '{"showThinkingByDefault":"true"}', '{"showThinkingByDefault":1}']) {
+      expect(parseAdminConfig(stored).showThinkingByDefault, stored).toBe(false);
+    }
+    expect(parseAdminConfig(serializeAdminConfig(
+        { ...DEFAULT_ADMIN_CONFIG, showThinkingByDefault: true })).showThinkingByDefault)
+        .toBe(true);
+  });
+
   it("drops malformed format entries rather than the whole list", () => {
     let config = parseAdminConfig(JSON.stringify({
       formats: [
