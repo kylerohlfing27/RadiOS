@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore, type ComponentProps, type PointerEvent as ReactPointerEvent } from 'react'
+import { applyTabOrder, loadTabOrder, moveTab, saveTabOrder, type TabId } from './features/workspace-tabs/tabOrder'
 import { useParams, useNavigate, useSearch, Link } from '@tanstack/react-router'
 import { DropdownMenu, useKumoToastManager } from '@cloudflare/kumo'
 import {
@@ -278,11 +279,14 @@ const TAB_REVEAL_MARGIN = 8
 // rail only shows when the pane is closed, so without these an open output gives no sign that the
 // workspace holds others.
 function PaneWorkpieceTabs({
-  gadgets,
+  workspaceId,
+  gadgets: unordered,
   activeId,
   onSelect,
   onDelete,
 }: {
+  // RadiOS: the workspace whose tab order (dragged by the user, kept in this browser) applies.
+  workspaceId: string
   gadgets: WorkpieceSummary[]
   activeId: WorkpieceId | null
   onSelect: (id: WorkpieceId) => void
@@ -291,6 +295,21 @@ function PaneWorkpieceTabs({
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<HTMLButtonElement>(null)
+
+  // RadiOS: tabs can be dragged into an order of the user's own (see tabOrder.ts).
+  const [order, setOrder] = useState<{ workspaceId: string, ids: TabId[] }>(
+    () => ({ workspaceId, ids: loadTabOrder(workspaceId) }))
+  const savedIds = order.workspaceId === workspaceId ? order.ids : loadTabOrder(workspaceId)
+  const gadgets = useMemo(() => applyTabOrder(unordered, savedIds), [unordered, savedIds])
+  const [dragging, setDragging] = useState<WorkpieceId | null>(null)
+  const [dropAt, setDropAt] = useState<{ id: WorkpieceId, after: boolean } | null>(null)
+  const endDrag = () => { setDragging(null); setDropAt(null) }
+  const dropOn = (target: WorkpieceId, after: boolean) => {
+    if (dragging === null) return
+    const ids = moveTab(gadgets.map(g => g.id), dragging, target, after)
+    setOrder({ workspaceId, ids })
+    saveTabOrder(workspaceId, ids)
+  }
 
   // Whatever is open must be fully readable; the rest may sit off-scroll. Once per selection
   // change isn't enough, because the layout keeps moving afterwards: the pane animates its width,
@@ -341,13 +360,40 @@ function PaneWorkpieceTabs({
             onClick={() => onSelect(gadget.id)}
             title={gadget.title}
             aria-current={active ? 'page' : undefined}
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData('text/plain', gadget.title)
+              setDragging(gadget.id)
+            }}
+            onDragOver={(e) => {
+              if (dragging === null) return
+              e.preventDefault()
+              e.dataTransfer.dropEffect = 'move'
+              const box = e.currentTarget.getBoundingClientRect()
+              const after = e.clientX > box.left + box.width / 2
+              if (dropAt?.id !== gadget.id || dropAt.after !== after) setDropAt({ id: gadget.id, after })
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              const box = e.currentTarget.getBoundingClientRect()
+              dropOn(gadget.id, e.clientX > box.left + box.width / 2)
+              endDrag()
+            }}
+            onDragEnd={endDrag}
             // The open one gets room for its whole name; the others yield first.
-            className={`inline-flex flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium tracking-[-0.15px] transition-colors duration-150 ${
+            className={`relative inline-flex flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 ${dragging === gadget.id ? 'opacity-50' : ''} text-[13px] font-medium tracking-[-0.15px] transition-colors duration-150 ${
               active
                 ? 'max-w-[240px] bg-kumo-tint text-kumo-default'
                 : 'max-w-[150px] text-kumo-subtle hover:bg-kumo-tint/50 hover:text-kumo-default data-[popup-open]:bg-kumo-tint/50 data-[popup-open]:text-kumo-default'
             }`}
           >
+            {dropAt?.id === gadget.id && dragging !== gadget.id && (
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-accent-200 ${dropAt.after ? '-right-0.5' : '-left-0.5'}`}
+              />
+            )}
             <WorkpieceGlyph summary={gadget} className="flex-shrink-0" />
             <span className="truncate">{gadget.title}</span>
             {gadget.type === 'gadget' && gadget.chatId !== undefined && (
@@ -2453,6 +2499,7 @@ export default function GadgetEditor() {
                 <PaneLabel icon={Pulse} title="Activity" />
               ) : visibleWorkpieces.length > 1 ? (
                 <PaneWorkpieceTabs
+                  workspaceId={id!}
                   gadgets={visibleWorkpieces}
                   activeId={selectedWorkpieceId}
                   onSelect={handleSelectWorkpiece}
