@@ -49,3 +49,41 @@ export const createPinnedCapsules = async (
   })
   return { attached, failed }
 }
+
+/**
+ * RadiOS: the names that count as naming a vendor's platform in a message, by vendor id. A vendor
+ * not listed here is named by its id (e.g. "slack"), and an MCP connection also by its pin's title.
+ * Generic words ("email", "deals") don't count: a pin attaches only when its platform is named.
+ */
+const PLATFORM_NAMES: Record<string, string[]> = {
+  hubspot: ['hubspot'],
+  microsoft: ['microsoft', 'microsoft 365', 'm365', 'office 365', 'o365', 'outlook', 'sharepoint', 'onedrive'],
+  google: ['google', 'gmail', 'google drive', 'google docs', 'google sheets', 'google calendar'],
+  github: ['github'],
+  gitlab: ['gitlab'],
+  slack: ['slack'],
+  notion: ['notion'],
+  confluence: ['confluence'],
+  // "linear" alone is an ordinary word.
+  linear: ['linear app', 'linear issue', 'linear issues', 'linear ticket', 'linear tickets'],
+  pagerduty: ['pagerduty', 'pager duty'],
+  zoominfo: ['zoominfo', 'zoom info'],
+  cloudflare: ['cloudflare'],
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** The names that count as naming `pin`'s platform (see PLATFORM_NAMES), lowercased. */
+export const platformNamesFor = (pin: Pick<PinnedConnection, 'vendorId' | 'title'>): string[] => {
+  const names = PLATFORM_NAMES[pin.vendorId] ?? [pin.vendorId]
+  const byTitle = pin.vendorId === 'mcp' || pin.vendorId === 'mcpportal'
+  return byTitle && pin.title.trim() ? [...names, pin.title.trim()].map((name) => name.toLowerCase()) : names
+}
+
+/**
+ * RadiOS: the pins whose platform `message` names, as a whole word or phrase, ignoring case. A new
+ * chat attaches only these, so a message that names no platform starts with no connection at all.
+ */
+export const pinsMentionedIn = <P extends Pick<PinnedConnection, 'vendorId' | 'title'>>(message: string, pins: P[]): P[] =>
+  pins.filter((pin) => platformNamesFor(pin).some((name) =>
+    new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(name)}($|[^\\p{L}\\p{N}])`, 'iu').test(message)))

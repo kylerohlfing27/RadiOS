@@ -22,8 +22,9 @@ type PinnedConnectionsSectionProps = {
 }
 
 /**
- * The connections the user pinned to every new chat, with a way to unpin each. Pins are made from
- * the connection dialog's "Attach to every new chat"; this only lists and removes them.
+ * The connections the user pinned to new chats, with a way to unpin each. A pin attaches to a chat
+ * started from Home whose first message names its platform (see pinsMentionedIn). Pins are made
+ * from the connection dialog's "Attach to new chats that mention it"; this only lists and removes them.
  */
 export const PinnedConnectionsSection = ({ authenticatedApi, accounts, renderHeading }: PinnedConnectionsSectionProps) => {
   const toasts = useKumoToastManager()

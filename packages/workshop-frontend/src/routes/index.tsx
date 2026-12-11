@@ -26,7 +26,7 @@ import {
 import { useDocumentTitle } from "../useDocumentTitle";
 import { homePromptFromSearch } from "../homePrompt";
 import { composerDraftStorageKey } from "../features/chat/composer/draft/composerDraft";
-import { appendPinnedCapsules, createPinnedCapsules } from "../features/pinned-connections/pinnedCapsules";
+import { appendPinnedCapsules, pinsMentionedIn, createPinnedCapsules } from "../features/pinned-connections/pinnedCapsules";
 
 type HomeSearch = {
   prompt?: string;
@@ -135,6 +135,8 @@ export function HomePageContent({ prompt }: HomeSearch) {
       } catch (err) {
         logRpcFailure("Failed to list pinned connections:", err);
       }
+      // RadiOS: a pin attaches only when the message names its platform (see pinsMentionedIn).
+      pins = pinsMentionedIn(message, pins);
       if (pins.length === 0) return { message, capsules };
       const { attached, failed } = await createPinnedCapsules(overseer, pins);
       if (failed.length > 0) {

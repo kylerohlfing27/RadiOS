@@ -866,7 +866,7 @@ export default function GatekeeperModal({
       if (pinning) {
         try {
           const pin = await pinning
-          toasts.add({ title: `${pin.title} will be attached to every new chat`, variant: 'success' })
+          toasts.add({ title: `${pin.title} will be attached to new chats that mention it`, variant: 'success' })
         } catch (err) {
           logRpcFailure('Failed to pin connection:', err)
           toasts.add({ title: 'Connected, but it could not be pinned to new chats', variant: 'warning' })
@@ -1087,7 +1087,7 @@ export default function GatekeeperModal({
           <div ref={footerRef} className="shrink-0 flex items-center justify-between gap-3 border-t border-kumo-line px-5 py-3">
             {selectedConnection.resourceUrlPattern ? (
               <Checkbox
-                label="Attach to every new chat"
+                label="Attach to new chats that mention it"
                 // Centered on the label's line rather than Kumo's top-aligned offset, and checked in
                 // Radius orange with a black mark, as the dialog's primary button is.
                 className="!mt-0 self-center data-[checked]:!bg-accent-200 data-[checked]:!ring-accent-200 data-[checked]:[&>span]:!text-black"

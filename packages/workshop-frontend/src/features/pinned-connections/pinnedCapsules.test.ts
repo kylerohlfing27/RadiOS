@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CapsuleSpecifier, PinnedConnection } from '@gadgets/workshop-shared/api'
-import { appendPinnedCapsules, createPinnedCapsules, type PinnedCapsule } from './pinnedCapsules'
+import { appendPinnedCapsules, createPinnedCapsules, pinsMentionedIn, type PinnedCapsule } from './pinnedCapsules'
 
 const capsule = (gatekeeperId: number, title: string): PinnedCapsule =>
   ({ gatekeeperId, description: description(title), vendorId: 'microsoft' })
@@ -68,5 +68,31 @@ describe('createPinnedCapsules', () => {
     const { attached, failed } = await createPinnedCapsules(stub, [gone, pin('calendar', 3)])
     expect(failed).toEqual([gone])
     expect(attached).toHaveLength(1)
+  })
+})
+
+describe('pinsMentionedIn', () => {
+  const hubspot = { vendorId: 'hubspot', title: 'HubSpot (read-only)' }
+  const outlook = { vendorId: 'microsoft', title: 'Outlook' }
+  const portal = { vendorId: 'mcpportal', title: 'Radius Portal' }
+  const linear = { vendorId: 'linear', title: 'Linear' }
+  const pins = [hubspot, outlook, portal, linear]
+
+  it('attaches nothing to a message that names no platform', () => {
+    expect(pinsMentionedIn('How are you doing today?', pins)).toEqual([])
+    expect(pinsMentionedIn('Summarize my email and this week\'s deals', pins)).toEqual([])
+  })
+
+  it('attaches the pins whose platform the message names, ignoring case', () => {
+    expect(pinsMentionedIn('Pull this data from HubSpot', pins)).toEqual([hubspot])
+    expect(pinsMentionedIn('check my outlook inbox and hubspot deals', pins)).toEqual([hubspot, outlook])
+    expect(pinsMentionedIn('What is in SharePoint for Q3?', pins)).toEqual([outlook])
+    expect(pinsMentionedIn('Ask the radius portal about it', pins)).toEqual([portal])
+  })
+
+  it('needs the whole name, and more than an ordinary word for Linear', () => {
+    expect(pinsMentionedIn('hubspotting', pins)).toEqual([])
+    expect(pinsMentionedIn('Is this growth linear?', pins)).toEqual([])
+    expect(pinsMentionedIn('Open a Linear issue for this', pins)).toEqual([linear])
   })
 })
