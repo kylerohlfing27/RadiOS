@@ -135,8 +135,18 @@ export function HomePageContent({ prompt }: HomeSearch) {
       } catch (err) {
         logRpcFailure("Failed to list pinned connections:", err);
       }
-      // RadiOS: a pin attaches only when the message names its platform (see pinsMentionedIn).
-      pins = pinsMentionedIn(message, pins);
+      // RadiOS: a pin attaches only when the message names its platform (see pinsMentionedIn),
+      // which each connector's own display name does, so a connector added later needs no code.
+      let displayNames = new Map<string, string>();
+      if (pins.length > 0) {
+        try {
+          const vendors = await authenticatedApi.listGatekeeperVendors();
+          displayNames = new Map(vendors.map((vendor) => [vendor.id, vendor.description.displayName]));
+        } catch (err) {
+          logRpcFailure("Failed to list connectors for pinned connections:", err);
+        }
+      }
+      pins = pinsMentionedIn(message, pins, displayNames);
       if (pins.length === 0) return { message, capsules };
       const { attached, failed } = await createPinnedCapsules(overseer, pins);
       if (failed.length > 0) {

@@ -51,39 +51,51 @@ export const createPinnedCapsules = async (
 }
 
 /**
- * RadiOS: the names that count as naming a vendor's platform in a message, by vendor id. A vendor
- * not listed here is named by its id (e.g. "slack"), and an MCP connection also by its pin's title.
- * Generic words ("email", "deals") don't count: a pin attaches only when its platform is named.
+ * RadiOS: extra names for a vendor's platform, by vendor id: products people name instead of the
+ * company. A vendor is always named by its own display name (VendorDescription.displayName, minus
+ * any parenthetical such as "(read-only)") and by its id, so a connector added later needs nothing
+ * here. Generic words ("email", "deals") don't count: a pin attaches only when its platform is named.
  */
-const PLATFORM_NAMES: Record<string, string[]> = {
-  hubspot: ['hubspot'],
+const PLATFORM_ALIASES: Record<string, string[]> = {
   microsoft: ['microsoft', 'microsoft 365', 'm365', 'office 365', 'o365', 'outlook', 'sharepoint', 'onedrive'],
   google: ['google', 'gmail', 'google drive', 'google docs', 'google sheets', 'google calendar'],
-  github: ['github'],
-  gitlab: ['gitlab'],
-  slack: ['slack'],
-  notion: ['notion'],
-  confluence: ['confluence'],
-  // "linear" alone is an ordinary word.
+  pagerduty: ['pager duty'],
+  zoominfo: ['zoom info'],
+  // "linear" alone is an ordinary word (see ID_IS_A_WORD).
   linear: ['linear app', 'linear issue', 'linear issues', 'linear ticket', 'linear tickets'],
-  pagerduty: ['pagerduty', 'pager duty'],
-  zoominfo: ['zoominfo', 'zoom info'],
-  cloudflare: ['cloudflare'],
 }
+
+// Vendor ids that are ordinary words, so naming the vendor takes its display name or an alias.
+const ID_IS_A_WORD = new Set(['linear', 'email'])
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** The names that count as naming `pin`'s platform (see PLATFORM_NAMES), lowercased. */
-export const platformNamesFor = (pin: Pick<PinnedConnection, 'vendorId' | 'title'>): string[] => {
-  const names = PLATFORM_NAMES[pin.vendorId] ?? [pin.vendorId]
-  const byTitle = pin.vendorId === 'mcp' || pin.vendorId === 'mcpportal'
-  return byTitle && pin.title.trim() ? [...names, pin.title.trim()].map((name) => name.toLowerCase()) : names
+/**
+ * The names that count as naming `pin`'s platform, lowercased: its vendor's display name, its
+ * vendor id, the aliases above, and for an MCP connection its pin's title.
+ */
+export const platformNamesFor = (
+  pin: Pick<PinnedConnection, 'vendorId' | 'title'>,
+  displayName?: string,
+): string[] => {
+  const names = [...(PLATFORM_ALIASES[pin.vendorId] ?? [])]
+  const shown = displayName?.replace(/\s*\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()
+  // A vendor whose name is an ordinary word is named only by its aliases.
+  if (shown && !(ID_IS_A_WORD.has(pin.vendorId) && shown.toLowerCase() === pin.vendorId)) names.push(shown)
+  if (!ID_IS_A_WORD.has(pin.vendorId)) names.push(pin.vendorId)
+  if ((pin.vendorId === 'mcp' || pin.vendorId === 'mcpportal') && pin.title.trim()) names.push(pin.title.trim())
+  return [...new Set(names.map((name) => name.toLowerCase()))]
 }
 
 /**
- * RadiOS: the pins whose platform `message` names, as a whole word or phrase, ignoring case. A new
- * chat attaches only these, so a message that names no platform starts with no connection at all.
+ * RadiOS: the pins whose platform `message` names, as a whole word or phrase, ignoring case.
+ * `displayNames` maps vendor id to the vendor's display name. A new chat attaches only these, so a
+ * message that names no platform starts with no connection at all.
  */
-export const pinsMentionedIn = <P extends Pick<PinnedConnection, 'vendorId' | 'title'>>(message: string, pins: P[]): P[] =>
-  pins.filter((pin) => platformNamesFor(pin).some((name) =>
+export const pinsMentionedIn = <P extends Pick<PinnedConnection, 'vendorId' | 'title'>>(
+  message: string,
+  pins: P[],
+  displayNames: ReadonlyMap<string, string> = new Map(),
+): P[] =>
+  pins.filter((pin) => platformNamesFor(pin, displayNames.get(pin.vendorId)).some((name) =>
     new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(name)}($|[^\\p{L}\\p{N}])`, 'iu').test(message)))

@@ -90,9 +90,17 @@ describe('pinsMentionedIn', () => {
     expect(pinsMentionedIn('Ask the radius portal about it', pins)).toEqual([portal])
   })
 
+  it('names a connector added later by its display name, without any alias', () => {
+    const salesforce = { vendorId: 'sfdc', title: 'Accounts' }
+    const names = new Map([['sfdc', 'Salesforce (read-only)'], ['hubspot', 'HubSpot (read-only)']])
+    expect(pinsMentionedIn('Pull the account from Salesforce', [salesforce, hubspot], names)).toEqual([salesforce])
+    expect(pinsMentionedIn('Pull the account', [salesforce], names)).toEqual([])
+  })
+
   it('needs the whole name, and more than an ordinary word for Linear', () => {
     expect(pinsMentionedIn('hubspotting', pins)).toEqual([])
     expect(pinsMentionedIn('Is this growth linear?', pins)).toEqual([])
+    expect(pinsMentionedIn('Is this growth linear?', pins, new Map([['linear', 'Linear']]))).toEqual([])
     expect(pinsMentionedIn('Open a Linear issue for this', pins)).toEqual([linear])
   })
 })
