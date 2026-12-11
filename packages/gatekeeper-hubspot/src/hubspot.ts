@@ -63,6 +63,16 @@ import { MCP_BASE_TYPES } from "@gadgets/mcp-shared/base-types";
 import { assertOwnServerSubresources, serverSubresourceId } from "./server-subresources.js";
 import { HUBSPOT_ENDPOINT, HUBSPOT_RESOURCE } from "./resources.js";
 import { readOnlyScopeTools, TRUST } from "./read-only.js";
+import {
+  identityGuidance, parseUserDetails, USER_DETAILS_ARGS, USER_DETAILS_TOOL, type HubSpotIdentity,
+} from "./identity.js";
+
+// How long a looked-up identity is reused, and how long describe() waits to look one up.
+const IDENTITY_TTL_MS = 24 * 60 * 60 * 1000;
+const IDENTITY_LOOKUP_MS = 5_000;
+
+/** A looked-up identity, with when and for which connection (see McpAccountBase) it was read. */
+type StoredIdentity = { identity: HubSpotIdentity; at: number; generation: number };
 import HUBSPOT_LOGO_SVG from "./hubspot-logo.svg";
 import HUBSPOT_CONFIGURATOR_HTML from "./generated/server-configurator-ui.txt";
 import type { HubSpotConfiguratorRpc } from "./configurator/server-configurator-types";
@@ -187,6 +197,28 @@ export class McpAccount extends McpAccountBase<Env> {
   /** Whether this account already knows its endpoint, as a reconnect does. */
   async hasEndpoint(): Promise<boolean> {
     return this.hasConnectedServer();
+  }
+
+  // McpAccountBase's count of connections made, so an identity read before a reconnect (perhaps as
+  // someone else) is not reused after it.
+  #generation(): number {
+    return this.ctx.storage.kv.get<number>("connectionGeneration") ?? 0;
+  }
+
+  /** Who this connection is signed in as, while a lookup of it is fresh; null otherwise. */
+  async getIdentity(): Promise<HubSpotIdentity | null> {
+    const stored = this.ctx.storage.kv.get<StoredIdentity>("hubspotIdentity");
+    if (!stored || stored.generation !== this.#generation() || Date.now() - stored.at > IDENTITY_TTL_MS) {
+      return null;
+    }
+    return stored.identity;
+  }
+
+  /** Remembers who this connection is signed in as (see getIdentity). */
+  async setIdentity(identity: HubSpotIdentity): Promise<void> {
+    this.ctx.storage.kv.put<StoredIdentity>("hubspotIdentity", {
+      identity, at: Date.now(), generation: this.#generation(),
+    });
   }
 }
 
@@ -329,8 +361,36 @@ export class McpGatekeeperImpl
   }
 
   protected account(): ConnectionAccount {
+    return this.#hubspotAccount();
+  }
+
+  #hubspotAccount(): DurableObjectStub<McpAccount> {
     return this.ctx.exports.McpAccount.get(
       this.ctx.exports.McpAccount.idFromString(this.ctx.props.accountObjectId));
+  }
+
+  // Who the connection is signed in as: the account's fresh lookup, else HubSpot's get_user_details,
+  // given IDENTITY_LOOKUP_MS. Null when that fails, so describe() tells the agent to look it up.
+  async #identity(): Promise<HubSpotIdentity | null> {
+    const account = this.#hubspotAccount();
+    try {
+      const known = await account.getIdentity();
+      if (known) return known;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const lookup = this.call(client => client.callTool(USER_DETAILS_TOOL, USER_DETAILS_ARGS));
+      const result = await Promise.race([
+        lookup,
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), IDENTITY_LOOKUP_MS); }),
+      ]).finally(() => { if (timer !== null) clearTimeout(timer); });
+      const identity = result && parseUserDetails(result);
+      if (identity) await account.setIdentity(identity);
+      return identity;
+    } catch (err) {
+      this.log.warn("could not read the signed-in HubSpot user", {
+        event: "hubspot.identity.failed", error: err,
+      });
+      return null;
+    }
   }
 
   protected get trust(): ServerTrust {
@@ -371,13 +431,14 @@ export class McpGatekeeperImpl
   }
 
   async describe(): Promise<ResourceDescription> {
-    const tools = await this.tools();
+    const [tools, identity] = await Promise.all([this.tools(), this.#identity()]);
     const plural = tools.length === 1 ? "" : "s";
     return {
       url: this.resourceUrl,
       title: SERVER_NAME,
       snippet: `${tools.length} read-only HubSpot tool${plural}, called as the user who connected. ` +
-        "Nothing in HubSpot can be created, changed or deleted through this connection.",
+        "Nothing in HubSpot can be created, changed or deleted through this connection. " +
+        identityGuidance(identity),
       suggestedBindingName: "HUBSPOT",
       tsType: sessionTypeName(SERVER_ID, this.resourceUrl),
     };
