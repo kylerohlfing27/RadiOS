@@ -14,6 +14,7 @@ import AdminFormatsPanel from './components/format/AdminFormatsPanel'
 import { AdminModelsPanel } from './features/ai-models/AdminModelsPanel'
 import { AdminUpdatesPanel } from './features/deployment-updates/AdminUpdatesPanel'
 import { AdminAuditPanel } from './features/admin-audit/AdminAuditPanel'
+import { AdminUsersPanel } from './features/admin-users/AdminUsersPanel'
 import { auditSettingsOf, type AuditSettings } from './features/admin-audit/auditSettings'
 import { latestReads } from './features/deployment-updates/latestReads'
 import { probeRouterTag } from './features/deployment-updates/probeRouterTag'
@@ -533,6 +534,7 @@ export default function AdminPage() {
           { value: 'formats', label: 'Formats' },
           { value: 'models', label: 'Models' },
           { value: 'access', label: 'Access' },
+          { value: 'users', label: 'Users' },
           ...(auditSettings !== null ? [{ value: 'audit', label: 'Audit' }] : []),
           // Also listed while a requested Updates tab waits for the status, so it shows as selected.
           ...(activeTab === 'updates' || (updateStatus !== null && updateStatus !== 'pending')
@@ -556,6 +558,16 @@ export default function AdminPage() {
               onChanged={() => reloadUpdateStatus(() => admin.api.getUpdateStatus())}
             />
           )
+      )}
+
+      {/* The user directory */}
+      {activeTab === 'users' && (
+        <AdminUsersPanel
+          admin={admin.api}
+          onShowActivity={auditSettings === null
+            ? undefined
+            : (owner) => void navigate({ to: '/admin', search: { tab: 'audit', owner } })}
+        />
       )}
 
       {/* Admin audit log, inspection access and retention */}

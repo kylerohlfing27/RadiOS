@@ -72,6 +72,10 @@ User search keeps its own matching and its `userSearchEnabled` gate; the admin l
 setting. Directory listings are unrecorded reads, visible whatever the access level, workspace
 titles included: they are what an admin uses to find a workspace before inspecting it.
 
+The admin page's Users tab (RadiOS fork) shows `listUsers()` a page at a time, searchable by id or
+display name, with each account's role, creation and last sign-in, and, where the backend has an
+audit log, a link to the Audit tab filtered to records about that user (`owner`).
+
 ### Feeds
 
 Durable Objects cannot be enumerated, so the directory learns of accounts and workspaces from the
