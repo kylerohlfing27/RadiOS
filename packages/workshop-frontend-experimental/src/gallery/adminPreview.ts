@@ -5,6 +5,7 @@ const previewAdminSettings = {
   signupsEnabled: true,
   userSearchEnabled: false,
   snapshotSharingEnabled: true,
+  showThinkingByDefault: false,
   adminWorkspaceAccess: { effective: 'metadata', chosen: 'metadata', max: 'metadata' } as const,
   adminAuditRetentionDays: { effective: 365, chosen: 365, min: 90 },
   siteName: '',
