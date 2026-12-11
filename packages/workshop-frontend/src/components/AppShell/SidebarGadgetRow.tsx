@@ -1,9 +1,9 @@
 import { Link } from '@tanstack/react-router'
-import { BellSlash, DotsThree, Star, Trash, Pencil, UserPlus } from '@phosphor-icons/react'
+import { BellSlash, ChatCircle, DotsThree, FolderSimplePlus, Star, Trash, Pencil, UserPlus } from '@phosphor-icons/react'
 import { DropdownMenu } from '@cloudflare/kumo'
 import { MENU_CONTENT, MENU_ITEM, MENU_ITEM_DANGER, MENU_POSITIONER_STYLE } from '../menuStyles'
 import { useState, useEffect, useRef } from 'react'
-import type { WorkspaceMetadataWithTimestamps, NotificationMute } from '@gadgets/workshop-shared/api'
+import type { WorkspaceKind, WorkspaceMetadataWithTimestamps, NotificationMute } from '@gadgets/workshop-shared/api'
 import { WorkspaceNotificationsMenu } from '../../features/notifications/WorkspaceNotificationsMenu'
 import { describeMute } from '../../features/notifications/notificationMute'
 import { isImeComposing } from '../../keyboardEvent'
@@ -30,6 +30,7 @@ export default function SidebarGadgetRow({
   onShare,
   onNotificationMuteChange,
   onDelete,
+  onSetKind,
 }: {
   gadget: WorkspaceMetadataWithTimestamps
   collapsed?: boolean
@@ -38,6 +39,8 @@ export default function SidebarGadgetRow({
   onShare: (g: WorkspaceMetadataWithTimestamps) => void
   onNotificationMuteChange: (g: WorkspaceMetadataWithTimestamps, mute: NotificationMute | undefined) => void
   onDelete: (g: WorkspaceMetadataWithTimestamps) => void
+  /** RadiOS: file it as a chat or a workspace in the user's list; no such action when absent. */
+  onSetKind?: (g: WorkspaceMetadataWithTimestamps, kind: WorkspaceKind) => void
 }) {
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(gadget.title || '')
@@ -149,6 +152,15 @@ export default function SidebarGadgetRow({
                     <UserPlus size={13} /> Invite to workspace
                   </DropdownMenu.Item>
                 )}
+                {onSetKind && (gadget.kind === 'chat' ? (
+                  <DropdownMenu.Item onClick={() => onSetKind(gadget, 'workspace')} className={MENU_ITEM}>
+                    <FolderSimplePlus size={13} /> Make workspace
+                  </DropdownMenu.Item>
+                ) : (
+                  <DropdownMenu.Item onClick={() => onSetKind(gadget, 'chat')} className={MENU_ITEM}>
+                    <ChatCircle size={13} /> Move to Chats
+                  </DropdownMenu.Item>
+                ))}
                 <WorkspaceNotificationsMenu
                   workspaceId={gadget.id}
                   mute={gadget.notificationMute}

@@ -8,6 +8,7 @@ import {
   House,
   MagnifyingGlass,
   SidebarSimple,
+  ChatCircle,
   SquaresFour,
   Stack,
 } from '@phosphor-icons/react'
@@ -127,6 +128,12 @@ export default function Sidebar({
               collapsed={collapsed}
             />
             <SidebarItem
+              to="/chats"
+              label="Chats"
+              icon={<ChatCircle size={14} weight="regular" />}
+              collapsed={collapsed}
+            />
+            <SidebarItem
               to="/workspaces"
               label="Workspaces"
               icon={<SquaresFour size={14} weight="regular" />}
@@ -197,9 +204,9 @@ export default function Sidebar({
           <SidebarWorkspacesTools collapsed={collapsed} />
         </div>
 
-        {/* Scrolling middle: only the Favorites / Recent workspaces / Recent blueprints lists.
-            min-h-0 lets flex children compute scroll height correctly. */}
-        <div className="sidebar-scroll mt-1 min-h-0 flex-1 overflow-y-auto">
+        {/* Middle: Favorites / Recent workspaces, then Recent chats filling down to the utility
+            strip (RadiOS). Each part scrolls on its own; min-h-0 lets flex children size to it. */}
+        <div className="mt-1 flex min-h-0 flex-1 flex-col">
           <SidebarWorkspacesLists collapsed={collapsed} />
         </div>
       </SidebarWorkspacesProvider>

@@ -111,7 +111,7 @@ export function HomePageContent({ prompt }: HomeSearch) {
 
   const ensureProvisionalGadget = useCallback(() => {
     if (!provisionalOverseerRef.current) {
-      const overseer = authenticatedApi.newWorkspace();
+      const overseer = authenticatedApi.newWorkspace('chat');
       provisionalOverseerRef.current = { stub: overseer };
     }
   }, [authenticatedApi]);

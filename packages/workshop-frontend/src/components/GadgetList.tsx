@@ -1,12 +1,12 @@
 import { Link } from '@tanstack/react-router'
-import { BellSlash, Clock, MagnifyingGlass, Hexagon, DotsThreeVertical, UserPlus, Trash, Info, Star, Pencil, ArrowRight } from '@phosphor-icons/react'
+import { BellSlash, ChatCircle, Clock, MagnifyingGlass, Hexagon, DotsThreeVertical, UserPlus, Trash, Info, Star, Pencil, ArrowRight } from '@phosphor-icons/react'
 import { useState, useEffect, useRef } from 'react'
 import { DropdownMenu, Dialog, Button, useKumoToastManager } from '@cloudflare/kumo'
 import { useUnreadState } from '../features/notifications/UnreadStateBridge'
 import { UnreadBadge } from '../features/notifications/UnreadBadge'
 import { RpcStub } from 'capnweb'
 import { useAuthenticatedApi } from '../AuthContext'
-import { WorkspaceMetadataWithTimestamps, BlueprintPublicInfo, Overseer, AiChatAuthorInfo, NotificationMute } from '@gadgets/workshop-shared/api'
+import { WorkspaceMetadataWithTimestamps, BlueprintPublicInfo, Overseer, AiChatAuthorInfo, NotificationMute, type WorkspaceKind } from '@gadgets/workshop-shared/api'
 import { WorkspaceNotificationsMenu } from '../features/notifications/WorkspaceNotificationsMenu'
 import { describeMute } from '../features/notifications/notificationMute'
 import ShareModal from '../ShareModal'
@@ -47,8 +47,11 @@ function AppRow({
   onTogglePin,
   onRename,
   onNotificationMuteChange,
+  onMoveToChats,
 }: {
   gadget: WorkspaceMetadataWithTimestamps
+  /** RadiOS: file it under Chats instead of Workspaces; no such action when absent. */
+  onMoveToChats?: (gadget: WorkspaceMetadataWithTimestamps) => void
   onDelete: (gadget: WorkspaceMetadataWithTimestamps) => void
   onShare: (gadget: WorkspaceMetadataWithTimestamps) => void
   onInfo: (gadget: WorkspaceMetadataWithTimestamps) => void
@@ -165,6 +168,12 @@ function AppRow({
             <Info size={13} />
             Information
           </DropdownMenu.Item>
+          {onMoveToChats && (
+            <DropdownMenu.Item onClick={() => onMoveToChats(gadget)} className={MENU_ITEM}>
+              <ChatCircle size={13} />
+              Move to Chats
+            </DropdownMenu.Item>
+          )}
           {/* Only members can invite; the role is cached with the listing, and the server decides. */}
           {gadget.role !== 'use' && (
             <DropdownMenu.Item onClick={() => onShare(gadget)} className={MENU_ITEM}>
@@ -193,7 +202,11 @@ function AppRow({
   )
 }
 
-export default function GadgetList({ showHeader = true }: { showHeader?: boolean } = {}) {
+export default function GadgetList({ showHeader = true, kind }: {
+  showHeader?: boolean
+  /** RadiOS: list only workspaces the user files as this kind (unfiled count as workspaces). */
+  kind?: WorkspaceKind
+} = {}) {
   const { authenticatedApi } = useAuthenticatedApi()
   const toasts = useKumoToastManager()
   const [gadgets, setGadgets] = useState<WorkspaceMetadataWithTimestamps[]>([])
@@ -349,7 +362,20 @@ export default function GadgetList({ showHeader = true }: { showHeader?: boolean
     setShareTarget(null)
   }
 
+  const handleMoveToChats = async (gadget: WorkspaceMetadataWithTimestamps) => {
+    setGadgets(prev => prev.map(g => g.id === gadget.id ? { ...g, kind: 'chat' } : g))
+    try {
+      await authenticatedApi.setWorkspaceKind(gadget.id, 'chat')
+      toasts.add({ title: 'Moved to Chats', variant: 'success' })
+    } catch (err) {
+      console.error('Failed to move to chats:', err)
+      setGadgets(prev => prev.map(g => g.id === gadget.id ? { ...g, kind: gadget.kind } : g))
+      toasts.add({ title: 'Failed to move', variant: 'error' })
+    }
+  }
+
   const filtered = gadgets.filter((g) => {
+    if (kind && (g.kind === 'chat' ? 'chat' : 'workspace') !== kind) return false
     if (!search) return true
     return (g.title || '').toLowerCase().includes(search.toLowerCase())
   })
@@ -423,6 +449,7 @@ export default function GadgetList({ showHeader = true }: { showHeader?: boolean
               onTogglePin={handleTogglePin}
               onRename={handleRename}
               onNotificationMuteChange={handleNotificationMuteChange}
+              onMoveToChats={kind === 'workspace' ? handleMoveToChats : undefined}
             />
           ))
         )}
